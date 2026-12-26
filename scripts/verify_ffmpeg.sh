@@ -13,8 +13,9 @@ Usage: scripts/verify_ffmpeg.sh <linux/amd64|linux/arm64|darwin/arm64> [binary-d
 Checks:
   - ffmpeg -L reports GPL version 3
   - ffmpeg -buildconf contains neither --enable-nonfree nor --enable-libfdk-aac
-  - linux/*: ffmpeg and ffprobe have no DT_NEEDED shared library outside the base system set
+  - linux/*: ffmpeg, ffprobe, and qt-faststart have no DT_NEEDED shared library outside the base system set
   - darwin/arm64: otool/lipo/vtool/codesign guards, VideoToolbox/AudioToolbox, no Homebrew dylibs
+  - qt-faststart is present, executable, and prints usage with no arguments (exit 0)
   - a short CPU smoke encode/probe: testsrc -> H.264/AAC MP4 + ffprobe
 EOF
 }
@@ -30,14 +31,16 @@ PLATFORM="$1"
 BINDIR="${2:-${ROOT}/dist/${PLATFORM//\//-}/binary}"
 FFMPEG="${BINDIR}/ffmpeg"
 FFPROBE="${BINDIR}/ffprobe"
+QTFASTSTART="${BINDIR}/qt-faststart"
 
 validate_selfbuild_platform "$PLATFORM"
 [[ -x "$FFMPEG" ]] || die "missing executable: $FFMPEG"
 [[ -x "$FFPROBE" ]] || die "missing executable: $FFPROBE"
+[[ -x "$QTFASTSTART" ]] || die "missing executable: $QTFASTSTART"
 
-# Fail closed if ffmpeg or ffprobe depends on a shared library outside the
-# base system set. A static FFmpeg must not pick up libraries such as
-# librockchip_mpp.so.1 or libva.so.2.
+# Fail closed if ffmpeg, ffprobe, or qt-faststart depends on a shared library
+# outside the base system set. A static FFmpeg must not pick up libraries such
+# as librockchip_mpp.so.1 or libva.so.2.
 is_allowed_needed() {
   local lib="$1"
   case "$lib" in
@@ -181,20 +184,34 @@ if [[ "$PLATFORM" == linux/* ]]; then
   need_cmd readelf
   check_dt_needed "$FFMPEG"
   check_dt_needed "$FFPROBE"
+  check_dt_needed "$QTFASTSTART"
 elif [[ "$PLATFORM" == "darwin/arm64" ]]; then
   need_cmd otool
   need_cmd lipo
   need_cmd codesign
   check_darwin_otool_links "$FFMPEG"
   check_darwin_otool_links "$FFPROBE"
+  check_darwin_otool_links "$QTFASTSTART"
   check_darwin_rpaths "$FFMPEG"
   check_darwin_rpaths "$FFPROBE"
+  check_darwin_rpaths "$QTFASTSTART"
   check_darwin_arch_and_minos "$FFMPEG"
   check_darwin_arch_and_minos "$FFPROBE"
-  codesign --verify --verbose "$FFMPEG" "$FFPROBE"
+  check_darwin_arch_and_minos "$QTFASTSTART"
+  codesign --verify --verbose "$FFMPEG" "$FFPROBE" "$QTFASTSTART"
 else
   die "unsupported platform '$PLATFORM'"
 fi
+
+# FFmpeg 8.1.4 qt-faststart prints usage and returns 0 when argc != 3.
+# Capture the status so a usage invocation cannot trip set -e.
+QT_USAGE_STATUS=0
+QT_USAGE_OUTPUT="$("$QTFASTSTART" 2>&1)" || QT_USAGE_STATUS=$?
+printf '%s\n' "$QT_USAGE_OUTPUT"
+[[ "$QT_USAGE_STATUS" -eq 0 ]] \
+  || die "qt-faststart with no args exited ${QT_USAGE_STATUS}, expected 0"
+printf '%s\n' "$QT_USAGE_OUTPUT" | grep -q 'Usage: qt-faststart' \
+  || die "qt-faststart with no args did not print usage"
 
 LICENSE_TEXT="$("$FFMPEG" -L)"
 printf '%s\n' "$LICENSE_TEXT"

@@ -36,7 +36,7 @@ Self-build libraries
 
 | Component | Role in this build | License |
 | --- | --- | --- |
-| FFmpeg 8.1.4 | ffmpeg, ffprobe | GPL-3.0-or-later |
+| FFmpeg 8.1.4 | ffmpeg, ffprobe, qt-faststart | GPL-3.0-or-later |
 | zlib 1.3.1 | --enable-zlib | Zlib |
 | x264 0.165 / 0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee | --enable-libx264 | GPL-2.0-or-later |
 | x265 4.4 | --enable-libx265 | GPL-2.0-or-later |

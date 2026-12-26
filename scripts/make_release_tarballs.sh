@@ -18,7 +18,7 @@ Each archive has a single top-level directory named after the tarball stem,
 sorted entries, owner/group 0:0, mtime SOURCE_DATE_EPOCH (default: git commit
 timestamp), and gzip -n so identical payloads produce identical SHA-256 bytes.
 
-binary-dir must contain ffmpeg, ffprobe, BUILDINFO.json, LICENSE, NOTICE, SHA256SUMS.
+binary-dir must contain ffmpeg, ffprobe, qt-faststart, BUILDINFO.json, LICENSE, NOTICE, SHA256SUMS.
 source-dir must contain BUILDINFO.json, LICENSE, NOTICE, SHA256SUMS, licenses/, repo/, sources/.
 EOF
 }
@@ -54,6 +54,7 @@ require_dir() {
 
 require_file "${BINDIR}/ffmpeg"
 require_file "${BINDIR}/ffprobe"
+require_file "${BINDIR}/qt-faststart"
 require_file "${BINDIR}/BUILDINFO.json"
 require_file "${BINDIR}/LICENSE"
 require_file "${BINDIR}/NOTICE"
