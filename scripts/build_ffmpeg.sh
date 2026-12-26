@@ -460,7 +460,7 @@ build_nv_codec_headers() {
 }
 
 build_rkmpp() {
-  local src build
+  local src build static_lib pc
   src="$(prepare_lib_src rkmpp)"
   build="${BUILDROOT}/rkmpp"
   cmake -S "$src" -B "$build" \
@@ -472,6 +472,33 @@ build_rkmpp() {
     -DBUILD_TEST=OFF
   cmake --build "$build" -j"$JOBS"
   cmake --install "$build"
+
+  # rockchip-linux/mpp 1.1.0 always defines rockchip_mpp as a SHARED library
+  # (mpp/CMakeLists.txt: add_library(${MPP_SHARED} SHARED ...)) and installs it.
+  # BUILD_SHARED_LIBS is declared but never read, so -DBUILD_SHARED_LIBS=OFF
+  # does not stop librockchip_mpp.so.1 from being installed. With that shared
+  # library present, the linker prefers it over the static archive
+  # librockchip_mpp.a (target rockchip_mpp_static, OUTPUT_NAME rockchip_mpp),
+  # and the arm64 ffmpeg ends up with DT_NEEDED librockchip_mpp.so.1.
+  # Drop the shared libraries so FFmpeg links librockchip_mpp.a instead.
+  static_lib="$(find "$PREFIX" -name 'librockchip_mpp.a' -print -quit)"
+  [[ -n "$static_lib" ]] || die "rkmpp static archive librockchip_mpp.a was not installed"
+  find "$PREFIX" \( -name 'librockchip_mpp.so*' -o -name 'librockchip_vpu.so*' \) -delete
+  if find "$PREFIX" \( -name 'librockchip_mpp.so*' -o -name 'librockchip_vpu.so*' \) -print -quit | grep -q .; then
+    die "rkmpp shared libraries are still present under the install prefix"
+  fi
+
+  # rockchip_mpp.pc lists only -lrockchip_mpp and -lm/-lmvec. The static archive
+  # also needs libpthread; make sure a static pkg-config link line carries it.
+  pc="$(find "$PREFIX" -path '*/pkgconfig/rockchip_mpp.pc' -print -quit)"
+  [[ -n "$pc" ]] || die "rockchip_mpp.pc was not installed"
+  if ! grep -q -- '-lpthread' "$pc"; then
+    if grep -q '^Libs.private:' "$pc"; then
+      sed -i 's/^Libs.private:.*/& -lpthread/' "$pc"
+    else
+      printf 'Libs.private: -lpthread\n' >> "$pc"
+    fi
+  fi
 }
 
 build_ffmpeg() {
