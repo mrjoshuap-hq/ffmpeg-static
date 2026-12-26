@@ -38,7 +38,7 @@ download() {
   local url="$1"
   local dest="$2"
   printf 'Downloading %s\n' "$url"
-  curl -fL --retry 4 --retry-delay 4 --retry-all-errors -o "$dest" "$url"
+  curl -fL --connect-timeout 20 --retry 8 --retry-delay 5 --retry-max-time 180 --retry-all-errors -o "$dest" "$url"
 }
 
 verify_sha256() {

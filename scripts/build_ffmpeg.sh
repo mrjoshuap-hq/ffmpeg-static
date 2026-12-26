@@ -517,6 +517,13 @@ build_ffmpeg() {
     --disable-doc
     --disable-ffplay
     --disable-xlib
+    --disable-libxcb
+    --disable-sdl2
+    --disable-alsa
+    --disable-sndio
+    --disable-vdpau
+    --disable-lzma
+    --disable-bzlib
     --enable-zlib
     --enable-libx264
     --enable-libx265
