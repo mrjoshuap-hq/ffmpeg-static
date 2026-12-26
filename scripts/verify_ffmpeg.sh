@@ -41,7 +41,7 @@ need_cmd readelf
 is_allowed_needed() {
   local lib="$1"
   case "$lib" in
-    libc.so.*|libm.so.*|libdl.so.*|libpthread.so.*|librt.so.*|libgcc_s.so.*|libstdc++.so.*|ld-linux-*.so.*)
+    libc.so.*|libm.so.*|libmvec.so.*|libdl.so.*|libpthread.so.*|librt.so.*|libgcc_s.so.*|libstdc++.so.*|ld-linux-*.so.*)
       return 0
       ;;
     *)
