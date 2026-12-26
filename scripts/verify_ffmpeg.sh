@@ -13,6 +13,7 @@ Usage: scripts/verify_ffmpeg.sh <linux/amd64|linux/arm64> [binary-dir]
 Checks:
   - ffmpeg -L reports GPL version 3
   - ffmpeg -buildconf contains neither --enable-nonfree nor --enable-libfdk-aac
+  - ffmpeg and ffprobe have no DT_NEEDED shared library outside the base system set
   - a short CPU smoke encode/probe: testsrc -> H.264/AAC MP4 + ffprobe
 EOF
 }
@@ -31,6 +32,47 @@ FFPROBE="${BINDIR}/ffprobe"
 
 [[ -x "$FFMPEG" ]] || die "missing executable: $FFMPEG"
 [[ -x "$FFPROBE" ]] || die "missing executable: $FFPROBE"
+
+need_cmd readelf
+
+# Fail closed if ffmpeg or ffprobe depends on a shared library outside the
+# base system set. A static FFmpeg must not pick up libraries such as
+# librockchip_mpp.so.1 or libva.so.2.
+is_allowed_needed() {
+  local lib="$1"
+  case "$lib" in
+    libc.so.*|libm.so.*|libdl.so.*|libpthread.so.*|librt.so.*|libgcc_s.so.*|libstdc++.so.*|ld-linux-*.so.*)
+      return 0
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+check_dt_needed() {
+  local bin="$1"
+  local dyn needed lib
+  local -a bad=()
+
+  dyn="$(readelf -d "$bin")" || die "readelf -d failed for $bin"
+  needed="$(printf '%s\n' "$dyn" | awk '/\(NEEDED\)/ { gsub(/[][]/, "", $NF); print $NF }')"
+
+  while IFS= read -r lib; do
+    [[ -n "$lib" ]] || continue
+    if ! is_allowed_needed "$lib"; then
+      bad+=("$lib")
+    fi
+  done <<< "$needed"
+
+  if ((${#bad[@]} > 0)); then
+    die "$bin has unexpected DT_NEEDED shared libraries: ${bad[*]}"
+  fi
+  printf '%s DT_NEEDED: %s\n' "$bin" "$(printf '%s' "${needed:-<none>}" | tr '\n' ' ')"
+}
+
+check_dt_needed "$FFMPEG"
+check_dt_needed "$FFPROBE"
 
 LICENSE_TEXT="$("$FFMPEG" -L)"
 printf '%s\n' "$LICENSE_TEXT"
