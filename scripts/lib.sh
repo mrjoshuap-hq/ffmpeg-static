@@ -254,7 +254,7 @@ libs_lock_records() {
   while IFS= read -r line || [[ -n "$line" ]]; do
     [[ "$line" =~ ^[[:space:]]*$ ]] && continue
     [[ "$line" =~ ^[[:space:]]*# ]] && continue
-    printf '%s\n' "$line"
+    printf '%s\n' "$line" 2>/dev/null || return 0
   done < "$file"
 }
 
