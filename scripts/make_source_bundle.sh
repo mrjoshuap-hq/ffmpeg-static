@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Assemble the corresponding-source bundle for the pinned BtbN build.
-# Fail closed: never emit an incomplete source payload.
+# Assemble corresponding source. Fail closed: never emit an incomplete payload.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -9,19 +8,191 @@ source "${ROOT}/scripts/lib.sh"
 
 usage() {
   cat <<'EOF'
-Usage: scripts/make_source_bundle.sh <linux/amd64|linux/arm64> [output-dir]
+Usage:
+  scripts/make_source_bundle.sh <linux/amd64|linux/arm64> [output-dir]
+  scripts/make_source_bundle.sh --self-build <linux/amd64|linux/arm64> [output-dir] [reason] [dev] [run_id]
 
-Attempts to assemble complete corresponding source for the pinned BtbN
-GPL build: FFmpeg-Builds scripts at the producing commit, FFmpeg source,
-and every bundled library source at the versions BtbN used.
+Default mode attempts the pinned BtbN corresponding-source bundle and
+fails closed if complete source cannot be assembled.
 
-If complete corresponding source cannot be deterministically assembled,
-this script exits non-zero and writes no source payload.
+--self-build assembles the deterministic GPLv3 corresponding-source
+bundle for the pinned FFmpeg 8.1.4 self-build: repository scripts,
+Dockerfiles, pins, LICENSE, NOTICE, the GPG+sha256-verified FFmpeg
+tarball, every sha256-verified library archive from pins/libs.lock,
+licenses, and BUILDINFO.json.
 EOF
 }
 
 if [[ "${1-}" == "-h" || "${1-}" == "--help" ]]; then
   usage
+  exit 0
+fi
+
+selfbuild_fail_closed() {
+  local outdir="$1"
+  shift
+  printf '\nFAIL-CLOSED: complete corresponding source cannot be deterministically assembled.\n' >&2
+  printf '%s\n' "$@" >&2
+  if [[ -d "$outdir" ]]; then
+    find "$outdir" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+  fi
+  printf 'No source payload was written to %s.\n' "$outdir" >&2
+  exit 1
+}
+
+make_selfbuild_source_bundle() {
+  local platform="$1"
+  local outdir="$2"
+  local reason="$3"
+  local dev="$4"
+  local run_id="$5"
+  local sources="${SOURCES:-${ROOT}/work/sources}"
+  local tag image archive dest line name version commit url sha filename license arch
+  local extracted license_file
+
+  need_cmd curl
+  need_cmd sha256sum
+  need_cmd gpg
+  need_cmd tar
+  need_cmd python3
+  need_cmd find
+  need_cmd install
+
+  load_ffmpeg_pin
+  validate_libs_lock
+
+  [[ -n "$reason" ]] || selfbuild_fail_closed "$outdir" "reason is required for BUILDINFO.json"
+  tag="$(selfbuild_platform_tag "$platform" "$dev" "$run_id")"
+  image="$(selfbuild_image_name "$dev")"
+
+  if [[ -d "$outdir" ]]; then
+    find "$outdir" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+  fi
+  mkdir -p "$outdir/sources/ffmpeg" "$outdir/sources/libs" "$outdir/licenses" "$outdir/repo"
+
+  if [[ ! -f "${sources}/ffmpeg/${FFMPEG_TARBALL}" ]]; then
+    bash "${ROOT}/scripts/fetch_sources.sh" "$sources" \
+      || selfbuild_fail_closed "$outdir" "Unable to fetch and verify pinned sources."
+  fi
+
+  archive="${sources}/ffmpeg/${FFMPEG_TARBALL}"
+  [[ -f "$archive" ]] || selfbuild_fail_closed "$outdir" "Missing FFmpeg tarball ${FFMPEG_TARBALL}"
+  printf '%s  %s\n' "$FFMPEG_SHA256" "$archive" | sha256sum -c \
+    || selfbuild_fail_closed "$outdir" "FFmpeg tarball checksum mismatch"
+  [[ -f "${sources}/ffmpeg/${FFMPEG_SIG_FILE}" ]] \
+    || selfbuild_fail_closed "$outdir" "Missing FFmpeg detached signature ${FFMPEG_SIG_FILE}"
+
+  GNUPGHOME="$(mktemp -d)"
+  export GNUPGHOME
+  gpg --batch --import "${ROOT}/${FFMPEG_GPG_KEY_FILE}" >/dev/null
+  gpg --batch --verify "${sources}/ffmpeg/${FFMPEG_SIG_FILE}" "$archive" \
+    || selfbuild_fail_closed "$outdir" "FFmpeg detached signature verification failed"
+  rm -rf "$GNUPGHOME"
+
+  install -m 0644 "$archive" "${outdir}/sources/ffmpeg/${FFMPEG_TARBALL}"
+  install -m 0644 "${sources}/ffmpeg/${FFMPEG_SIG_FILE}" "${outdir}/sources/ffmpeg/${FFMPEG_SIG_FILE}"
+  install -m 0644 "${ROOT}/${FFMPEG_GPG_KEY_FILE}" "${outdir}/sources/ffmpeg/ffmpeg-release-key.asc"
+
+  while IFS= read -r line; do
+    IFS='|' read -r name version commit url sha filename license arch <<<"$line"
+    if [[ "$arch" != "all" && "$arch" != "$platform" ]]; then
+      continue
+    fi
+    dest="${sources}/libs/${filename}"
+    [[ -f "$dest" ]] || selfbuild_fail_closed "$outdir" "Missing library source archive for ${name}: ${filename}"
+    printf '%s  %s\n' "$sha" "$dest" | sha256sum -c \
+      || selfbuild_fail_closed "$outdir" "Checksum mismatch for ${name} (${filename})"
+    install -m 0644 "$dest" "${outdir}/sources/libs/${filename}"
+
+    extracted="$(mktemp -d)"
+    case "$filename" in
+      *.tar.xz) tar -xJf "$dest" -C "$extracted" ;;
+      *.tar.gz) tar -xzf "$dest" -C "$extracted" ;;
+      *.tar.bz2) tar -xjf "$dest" -C "$extracted" ;;
+      *) selfbuild_fail_closed "$outdir" "Unsupported archive type for ${filename}" ;;
+    esac
+    license_file="$(find "$extracted" -maxdepth 3 \( -iname 'COPYING*' -o -iname 'LICENSE*' -o -iname 'COPYRIGHT*' \) -type f | head -n 1 || true)"
+    if [[ -n "$license_file" ]]; then
+      install -m 0644 "$license_file" "${outdir}/licenses/${name}.LICENSE"
+    else
+      printf '%s\n' "$license" > "${outdir}/licenses/${name}.LICENSE"
+    fi
+    rm -rf "$extracted"
+  done < <(libs_lock_records)
+
+  # Repository scripts, Dockerfiles, pins, LICENSE, and NOTICE.
+  tar -C "$ROOT" -cf - \
+    LICENSE NOTICE README.md Dockerfile.binary Dockerfile.source \
+    pins scripts docs .github \
+    | tar -C "${outdir}/repo" -xf -
+
+  install -m 0644 "${ROOT}/LICENSE" "${outdir}/LICENSE"
+  install -m 0644 "${ROOT}/NOTICE" "${outdir}/NOTICE"
+
+  export platform reason dev run_id tag image
+  export FFMPEG_VERSION BUILD_NUMBER FFMPEG_URL FFMPEG_SHA256 FFMPEG_GPG_FINGERPRINT
+  python3 - "$outdir/BUILDINFO.json" "${ROOT}/pins/libs.lock" <<'PY'
+import json, os, sys
+out, lock_path = sys.argv[1], sys.argv[2]
+libs = []
+with open(lock_path, encoding="utf-8") as fh:
+    for raw in fh:
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        name, version, commit, url, sha, filename, license_, arch = line.split("|")
+        if arch not in ("all", os.environ["platform"]):
+            continue
+        libs.append({
+            "name": name,
+            "version": version,
+            "commit": None if commit == "-" else commit,
+            "url": url,
+            "sha256": sha,
+            "filename": filename,
+            "license": license_,
+            "arch": arch,
+        })
+info = {
+    "source": "ffmpeg-static self-build corresponding source",
+    "ffmpeg_version": os.environ["FFMPEG_VERSION"],
+    "build_number": int(os.environ["BUILD_NUMBER"]),
+    "ffmpeg_url": os.environ["FFMPEG_URL"],
+    "ffmpeg_sha256": os.environ["FFMPEG_SHA256"],
+    "ffmpeg_gpg_fingerprint": os.environ["FFMPEG_GPG_FINGERPRINT"],
+    "platform": os.environ["platform"],
+    "dev": os.environ["dev"] == "true",
+    "run_id": os.environ.get("run_id") or None,
+    "reason": os.environ["reason"],
+    "image_name": os.environ["image"],
+    "image_tag": os.environ["tag"] + "-source",
+    "paired_binary_tag": os.environ["tag"],
+    "libraries": libs,
+}
+with open(out, "w", encoding="utf-8") as fh:
+    json.dump(info, fh, indent=2, sort_keys=True)
+    fh.write("\n")
+PY
+
+  (
+    cd "$outdir"
+    mapfile -t payload_files < <(find . -type f ! -name SHA256SUMS -printf '%P\n' | sort)
+    sha256sum "${payload_files[@]}" > SHA256SUMS
+  )
+
+  printf 'Assembled self-build corresponding source for %s (%s-source) in %s\n' \
+    "$platform" "$tag" "$outdir"
+}
+
+if [[ "${1-}" == "--self-build" ]]; then
+  shift
+  [[ $# -ge 1 && $# -le 5 ]] || { usage >&2; exit 1; }
+  PLATFORM="$1"
+  OUTDIR="${2:-${ROOT}/dist/${PLATFORM//\//-}/source}"
+  REASON="${3:-self-build corresponding source}"
+  DEV="${4:-false}"
+  RUN_ID="${5:-}"
+  make_selfbuild_source_bundle "$PLATFORM" "$OUTDIR" "$REASON" "$DEV" "$RUN_ID"
   exit 0
 fi
 

@@ -1,0 +1,324 @@
+name: Self-build FFmpeg
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - pins/ffmpeg.pin
+      - pins/libs.lock
+  workflow_dispatch:
+    inputs:
+      ffmpeg_ref:
+        description: FFmpeg version to build. Defaults to pins/ffmpeg.pin.
+        required: false
+        default: ""
+        type: string
+      dev:
+        description: Publish to the -dev GHCR package with run-id tags.
+        required: false
+        default: false
+        type: boolean
+      reason:
+        description: Required rebuild reason, written to BUILDINFO.json.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  prepare:
+    name: Prepare self-build
+    runs-on: ubuntu-latest
+    outputs:
+      ffmpeg_version: ${{ steps.meta.outputs.ffmpeg_version }}
+      build_number: ${{ steps.meta.outputs.build_number }}
+      dev: ${{ steps.meta.outputs.dev }}
+      reason: ${{ steps.meta.outputs.reason }}
+      run_id: ${{ steps.meta.outputs.run_id }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve pins and rebuild inputs
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_FFMPEG_REF: ${{ inputs.ffmpeg_ref }}
+          INPUT_DEV: ${{ inputs.dev }}
+          INPUT_REASON: ${{ inputs.reason }}
+        run: |
+          set -euo pipefail
+          # shellcheck source=scripts/lib.sh
+          source scripts/lib.sh
+          load_ffmpeg_pin
+          validate_libs_lock
+
+          DEV="false"
+          REASON="automatic production rebuild after pin change"
+          REF="$FFMPEG_VERSION"
+
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            if [[ "${INPUT_DEV}" == "true" ]]; then
+              DEV="true"
+            fi
+            REASON="${INPUT_REASON}"
+            if [[ -n "${INPUT_FFMPEG_REF}" ]]; then
+              REF="${INPUT_FFMPEG_REF}"
+            fi
+            [[ -n "$REASON" ]] || { echo "reason is required for workflow_dispatch" >&2; exit 1; }
+            [[ "$REASON" != *$'\n'* ]] || { echo "reason must be a single line" >&2; exit 1; }
+          fi
+
+          if [[ "$REF" != "$FFMPEG_VERSION" ]]; then
+            echo "ffmpeg_ref '$REF' does not match pins/ffmpeg.pin ($FFMPEG_VERSION)." >&2
+            echo "Bump the pin in a pull request to change the production FFmpeg version." >&2
+            exit 1
+          fi
+
+          {
+            echo "ffmpeg_version=${FFMPEG_VERSION}"
+            echo "build_number=${BUILD_NUMBER}"
+            echo "dev=${DEV}"
+            echo "reason=${REASON}"
+            echo "run_id=${GITHUB_RUN_ID}"
+          } >> "$GITHUB_OUTPUT"
+
+  build-release:
+    name: Build ${{ matrix.platform }}
+    needs: prepare
+    if: needs.prepare.outputs.dev != 'true'
+    environment: release
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential g++ nasm yasm cmake meson ninja-build pkg-config \
+            autoconf automake libtool libtool-bin python3 curl git gnupg jq xz-utils bzip2
+
+      - name: Compute immutable tags
+        id: tags
+        run: |
+          set -euo pipefail
+          bash scripts/compute_selfbuild_tags.sh "${{ matrix.platform }}" "false" >> "$GITHUB_OUTPUT"
+
+      - name: Check immutable tags are absent
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          bash scripts/check_tag_absent.sh "${{ steps.tags.outputs.BINARY_TAG }}" "${{ steps.tags.outputs.IMAGE_NAME }}"
+          bash scripts/check_tag_absent.sh "${{ steps.tags.outputs.SOURCE_TAG }}" "${{ steps.tags.outputs.IMAGE_NAME }}"
+
+      - name: Fetch and verify pinned sources
+        run: bash scripts/fetch_sources.sh work/sources
+
+      - name: Build static FFmpeg
+        run: bash scripts/build_ffmpeg.sh "${{ matrix.platform }}" "dist/${{ matrix.platform }}/binary"
+
+      - name: Verify license, buildconf, and CPU smoke encode
+        run: bash scripts/verify_ffmpeg.sh "${{ matrix.platform }}" "dist/${{ matrix.platform }}/binary"
+
+      - name: Stage binary payload
+        run: |
+          set -euo pipefail
+          bash scripts/stage_selfbuild_binary.sh \
+            "${{ matrix.platform }}" \
+            "false" \
+            "${{ needs.prepare.outputs.reason }}" \
+            "${{ needs.prepare.outputs.run_id }}" \
+            "dist/${{ matrix.platform }}/binary"
+
+      - name: Assemble corresponding source
+        run: |
+          set -euo pipefail
+          bash scripts/make_source_bundle.sh --self-build \
+            "${{ matrix.platform }}" \
+            "dist/${{ matrix.platform }}/source" \
+            "${{ needs.prepare.outputs.reason }}" \
+            "false" \
+            "${{ needs.prepare.outputs.run_id }}"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push binary image
+        id: push_binary
+        run: |
+          set -euo pipefail
+          docker buildx build \
+            --platform "${{ matrix.platform }}" \
+            --file Dockerfile.binary \
+            --build-arg "IMAGE_VERSION=${{ steps.tags.outputs.BINARY_TAG }}" \
+            --build-arg "IMAGE_REVISION=${GITHUB_SHA}" \
+            --build-arg "IMAGE_CREATED=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --tag "${{ steps.tags.outputs.IMAGE_NAME }}:${{ steps.tags.outputs.BINARY_TAG }}" \
+            --push \
+            "dist/${{ matrix.platform }}/binary"
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push source image
+        id: push_source
+        run: |
+          set -euo pipefail
+          docker buildx build \
+            --platform "${{ matrix.platform }}" \
+            --file Dockerfile.source \
+            --build-arg "IMAGE_VERSION=${{ steps.tags.outputs.SOURCE_TAG }}" \
+            --build-arg "IMAGE_REVISION=${GITHUB_SHA}" \
+            --build-arg "IMAGE_CREATED=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --tag "${{ steps.tags.outputs.IMAGE_NAME }}:${{ steps.tags.outputs.SOURCE_TAG }}" \
+            --push \
+            "dist/${{ matrix.platform }}/source"
+
+      - name: Report unpaired binary if source push failed
+        if: failure() && steps.push_binary.outputs.pushed == 'true' && steps.push_source.outcome != 'success'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "Source image push failed for ${{ steps.tags.outputs.IMAGE_NAME }}:${{ steps.tags.outputs.SOURCE_TAG }}" >&2
+          echo "Unpaired binary tag (nothing deleted): ${{ steps.tags.outputs.IMAGE_NAME }}:${{ steps.tags.outputs.BINARY_TAG }}" >&2
+          bash scripts/check_pairs.sh "${{ steps.tags.outputs.IMAGE_NAME }}" || true
+          exit 1
+
+  build-dev:
+    name: Dev build ${{ matrix.platform }}
+    needs: prepare
+    if: needs.prepare.outputs.dev == 'true'
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential g++ nasm yasm cmake meson ninja-build pkg-config \
+            autoconf automake libtool libtool-bin python3 curl git gnupg jq xz-utils bzip2
+
+      - name: Compute immutable tags
+        id: tags
+        run: |
+          set -euo pipefail
+          bash scripts/compute_selfbuild_tags.sh "${{ matrix.platform }}" "true" "${{ needs.prepare.outputs.run_id }}" >> "$GITHUB_OUTPUT"
+
+      - name: Check immutable tags are absent
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          bash scripts/check_tag_absent.sh "${{ steps.tags.outputs.BINARY_TAG }}" "${{ steps.tags.outputs.IMAGE_NAME }}"
+          bash scripts/check_tag_absent.sh "${{ steps.tags.outputs.SOURCE_TAG }}" "${{ steps.tags.outputs.IMAGE_NAME }}"
+
+      - name: Fetch and verify pinned sources
+        run: bash scripts/fetch_sources.sh work/sources
+
+      - name: Build static FFmpeg
+        run: bash scripts/build_ffmpeg.sh "${{ matrix.platform }}" "dist/${{ matrix.platform }}/binary"
+
+      - name: Verify license, buildconf, and CPU smoke encode
+        run: bash scripts/verify_ffmpeg.sh "${{ matrix.platform }}" "dist/${{ matrix.platform }}/binary"
+
+      - name: Stage binary payload
+        run: |
+          set -euo pipefail
+          bash scripts/stage_selfbuild_binary.sh \
+            "${{ matrix.platform }}" \
+            "true" \
+            "${{ needs.prepare.outputs.reason }}" \
+            "${{ needs.prepare.outputs.run_id }}" \
+            "dist/${{ matrix.platform }}/binary"
+
+      - name: Assemble corresponding source
+        run: |
+          set -euo pipefail
+          bash scripts/make_source_bundle.sh --self-build \
+            "${{ matrix.platform }}" \
+            "dist/${{ matrix.platform }}/source" \
+            "${{ needs.prepare.outputs.reason }}" \
+            "true" \
+            "${{ needs.prepare.outputs.run_id }}"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push binary image
+        id: push_binary
+        run: |
+          set -euo pipefail
+          docker buildx build \
+            --platform "${{ matrix.platform }}" \
+            --file Dockerfile.binary \
+            --build-arg "IMAGE_VERSION=${{ steps.tags.outputs.BINARY_TAG }}" \
+            --build-arg "IMAGE_REVISION=${GITHUB_SHA}" \
+            --build-arg "IMAGE_CREATED=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --tag "${{ steps.tags.outputs.IMAGE_NAME }}:${{ steps.tags.outputs.BINARY_TAG }}" \
+            --push \
+            "dist/${{ matrix.platform }}/binary"
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push source image
+        id: push_source
+        run: |
+          set -euo pipefail
+          docker buildx build \
+            --platform "${{ matrix.platform }}" \
+            --file Dockerfile.source \
+            --build-arg "IMAGE_VERSION=${{ steps.tags.outputs.SOURCE_TAG }}" \
+            --build-arg "IMAGE_REVISION=${GITHUB_SHA}" \
+            --build-arg "IMAGE_CREATED=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --tag "${{ steps.tags.outputs.IMAGE_NAME }}:${{ steps.tags.outputs.SOURCE_TAG }}" \
+            --push \
+            "dist/${{ matrix.platform }}/source"
+
+      - name: Report unpaired binary if source push failed
+        if: failure() && steps.push_binary.outputs.pushed == 'true' && steps.push_source.outcome != 'success'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "Source image push failed for ${{ steps.tags.outputs.IMAGE_NAME }}:${{ steps.tags.outputs.SOURCE_TAG }}" >&2
+          echo "Unpaired binary tag (nothing deleted): ${{ steps.tags.outputs.IMAGE_NAME }}:${{ steps.tags.outputs.BINARY_TAG }}" >&2
+          bash scripts/check_pairs.sh "${{ steps.tags.outputs.IMAGE_NAME }}" || true
+          exit 1

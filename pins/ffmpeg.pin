@@ -1,0 +1,14 @@
+# Official FFmpeg 8.1.4 self-build pin.
+# Do not point this file at a floating release name or branch.
+
+FFMPEG_VERSION=8.1.4
+FFMPEG_TARBALL=ffmpeg-8.1.4.tar.xz
+FFMPEG_URL=https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz
+FFMPEG_SHA256=8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac
+FFMPEG_SIG_URL=https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz.asc
+FFMPEG_SIG_FILE=ffmpeg-8.1.4.tar.xz.asc
+FFMPEG_GPG_FINGERPRINT=FCF986EA15E6E293A5644F10B4322F04D67658D8
+FFMPEG_GPG_KEY_FILE=pins/ffmpeg-release-key.asc
+BUILD_NUMBER=1
+IMAGE_NAME=ghcr.io/mrjoshuap-hq/ffmpeg-static
+IMAGE_NAME_DEV=ghcr.io/mrjoshuap-hq/ffmpeg-static-dev
