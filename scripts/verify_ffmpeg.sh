@@ -14,6 +14,7 @@ Checks:
   - ffmpeg -L reports GPL version 3
   - ffmpeg -buildconf contains neither --enable-nonfree nor --enable-libfdk-aac
   - linux/*: ffmpeg, ffprobe, and qt-faststart have no DT_NEEDED shared library outside the base system set
+  - linux/*: required GLIBC_ symbol versions are <= MAX_GLIBC_VERSION (default 2.39)
   - darwin/arm64: otool/lipo/vtool/codesign guards, VideoToolbox/AudioToolbox, no Homebrew dylibs
   - qt-faststart is present, executable, and prints usage with no arguments (exit 0)
   - a short CPU smoke encode/probe: testsrc -> H.264/AAC MP4 + ffprobe
@@ -72,6 +73,61 @@ check_dt_needed() {
     die "$bin has unexpected DT_NEEDED shared libraries: ${bad[*]}"
   fi
   printf '%s DT_NEEDED: %s\n' "$bin" "$(printf '%s' "${needed:-<none>}" | tr '\n' ' ')"
+}
+
+# Compare dotted glibc versions numerically so 2.9 < 2.39 and 2.38 <= 2.39.
+glibc_version_gt() {
+  local left="$1"
+  local right="$2"
+  local -a left_parts=()
+  local -a right_parts=()
+  local i max_parts left_part right_part
+
+  IFS=. read -r -a left_parts <<< "$left"
+  IFS=. read -r -a right_parts <<< "$right"
+  max_parts=${#left_parts[@]}
+  if ((${#right_parts[@]} > max_parts)); then
+    max_parts=${#right_parts[@]}
+  fi
+
+  for ((i = 0; i < max_parts; i++)); do
+    left_part="${left_parts[i]:-0}"
+    right_part="${right_parts[i]:-0}"
+    [[ "$left_part" =~ ^[0-9]+$ ]] || die "invalid glibc version component in '$left'"
+    [[ "$right_part" =~ ^[0-9]+$ ]] || die "invalid glibc version component in '$right'"
+    if ((10#$left_part > 10#$right_part)); then
+      return 0
+    fi
+    if ((10#$left_part < 10#$right_part)); then
+      return 1
+    fi
+  done
+  return 1
+}
+
+check_max_glibc() {
+  local bin="$1"
+  local ceiling="$2"
+  local info versions version max_seen=""
+  local -a too_new=()
+
+  info="$(readelf --version-info "$bin")" || die "readelf --version-info failed for $bin"
+  versions="$(printf '%s\n' "$info" | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sed 's/^GLIBC_//' | sort -u || true)"
+
+  while IFS= read -r version; do
+    [[ -n "$version" ]] || continue
+    if [[ -z "$max_seen" ]] || glibc_version_gt "$version" "$max_seen"; then
+      max_seen="$version"
+    fi
+    if glibc_version_gt "$version" "$ceiling"; then
+      too_new+=("$version")
+    fi
+  done <<< "$versions"
+
+  if ((${#too_new[@]} > 0)); then
+    die "$bin requires GLIBC versions newer than MAX_GLIBC_VERSION=${ceiling}: ${too_new[*]}"
+  fi
+  printf '%s max GLIBC_%s (ceiling %s)\n' "$bin" "${max_seen:-none}" "$ceiling"
 }
 
 is_allowed_darwin_link() {
@@ -182,9 +238,15 @@ check_darwin_arch_and_minos() {
 
 if [[ "$PLATFORM" == linux/* ]]; then
   need_cmd readelf
+  MAX_GLIBC_VERSION="${MAX_GLIBC_VERSION:-2.39}"
+  [[ "$MAX_GLIBC_VERSION" =~ ^[0-9]+(\.[0-9]+)+$ ]] \
+    || die "MAX_GLIBC_VERSION must be a dotted version such as 2.39, got: $MAX_GLIBC_VERSION"
   check_dt_needed "$FFMPEG"
   check_dt_needed "$FFPROBE"
   check_dt_needed "$QTFASTSTART"
+  check_max_glibc "$FFMPEG" "$MAX_GLIBC_VERSION"
+  check_max_glibc "$FFPROBE" "$MAX_GLIBC_VERSION"
+  check_max_glibc "$QTFASTSTART" "$MAX_GLIBC_VERSION"
 elif [[ "$PLATFORM" == "darwin/arm64" ]]; then
   need_cmd otool
   need_cmd lipo
