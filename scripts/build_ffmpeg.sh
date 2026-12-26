@@ -164,12 +164,25 @@ prepare_lib_src() {
   printf '%s\n' "$extracted"
 }
 
+# Older bundled libtool scripts still pass -force_cpusubtype_ALL, which
+# current Apple ld rejects when linking helper programs such as
+# libvorbis test_sharedbook.
+fix_darwin_libtool() {
+  local file
+  [[ "$PLATFORM" == "darwin/arm64" ]] || return 0
+  while IFS= read -r file; do
+    [[ -f "$file" ]] || continue
+    sed -i 's/ -force_cpusubtype_ALL//g' "$file"
+  done < <(find . -name libtool -type f)
+}
+
 build_zlib() {
   local src
   src="$(prepare_lib_src zlib)"
   (
     cd "$src"
     ./configure --prefix="$PREFIX" --static
+    fix_darwin_libtool
     make -j"$JOBS"
     make install
   )
@@ -181,6 +194,7 @@ build_x264() {
   (
     cd "$src"
     ./configure --prefix="$PREFIX" --enable-static --disable-cli --disable-opencl --enable-pic
+    fix_darwin_libtool
     make -j"$JOBS"
     make install
   )
@@ -219,6 +233,7 @@ build_libvpx() {
     ./configure --prefix="$PREFIX" --disable-shared --enable-static --enable-pic \
       --disable-examples --disable-tools --disable-docs --disable-unit-tests \
       --enable-vp9-highbitdepth
+    fix_darwin_libtool
     make -j"$JOBS"
     make install
   )
@@ -262,6 +277,7 @@ build_opus() {
   (
     cd "$src"
     ./configure --prefix="$PREFIX" --disable-shared --enable-static --disable-doc --disable-extra-programs
+    fix_darwin_libtool
     make -j"$JOBS"
     make install
   )
@@ -273,6 +289,7 @@ build_libogg() {
   (
     cd "$src"
     ./configure --prefix="$PREFIX" --disable-shared --enable-static
+    fix_darwin_libtool
     make -j"$JOBS"
     make install
   )
@@ -284,6 +301,7 @@ build_libvorbis() {
   (
     cd "$src"
     ./configure --prefix="$PREFIX" --disable-shared --enable-static --disable-examples
+    fix_darwin_libtool
     make -j"$JOBS"
     make install
   )
@@ -295,6 +313,7 @@ build_lame() {
   (
     cd "$src"
     ./configure --prefix="$PREFIX" --disable-shared --enable-static --disable-frontend
+    fix_darwin_libtool
     make -j"$JOBS"
     make install
   )
@@ -307,6 +326,7 @@ build_libwebp() {
     cd "$src"
     ./configure --prefix="$PREFIX" --disable-shared --enable-static \
       --disable-jpeg --disable-png --disable-tiff --disable-gif --disable-sdl
+    fix_darwin_libtool
     make -j"$JOBS"
     make install
   )
@@ -319,6 +339,7 @@ build_freetype() {
     cd "$src"
     ./configure --prefix="$PREFIX" --disable-shared --enable-static \
       --without-png --without-bzip2 --without-harfbuzz --without-brotli
+    fix_darwin_libtool
     make -j"$JOBS"
     make install
   )
@@ -367,6 +388,7 @@ build_libass() {
   (
     cd "$src"
     ./configure --prefix="$PREFIX" --disable-shared --enable-static --disable-fontconfig --disable-require-system-font-provider
+    fix_darwin_libtool
     make -j"$JOBS"
     make install
   )
@@ -379,6 +401,7 @@ build_zimg() {
     cd "$src"
     ./autogen.sh
     ./configure --prefix="$PREFIX" --disable-shared --enable-static
+    fix_darwin_libtool
     make -j"$JOBS"
     make install
   )
