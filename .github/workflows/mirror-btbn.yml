@@ -72,6 +72,12 @@ jobs:
             --build-arg "IMAGE_VERSION=${{ matrix.tag }}" \
             --build-arg "IMAGE_REVISION=${GITHUB_SHA}" \
             --build-arg "IMAGE_CREATED=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --annotation "index:org.opencontainers.image.title=ffmpeg-static" \
+            --annotation "index:org.opencontainers.image.description=Static FFmpeg GPL binary payload" \
+            --annotation "index:org.opencontainers.image.source=https://github.com/mrjoshuap-hq/ffmpeg-static" \
+            --annotation "index:org.opencontainers.image.licenses=GPL-3.0-or-later" \
+            --annotation "index:org.opencontainers.image.version=${{ matrix.tag }}" \
+            --annotation "index:org.opencontainers.image.revision=${GITHUB_SHA}" \
             --tag "${IMAGE_NAME}:${{ matrix.tag }}" \
             --push \
             "dist/${{ matrix.platform }}/binary"
@@ -87,6 +93,12 @@ jobs:
             --build-arg "IMAGE_VERSION=${{ matrix.tag }}-source" \
             --build-arg "IMAGE_REVISION=${GITHUB_SHA}" \
             --build-arg "IMAGE_CREATED=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --annotation "index:org.opencontainers.image.title=ffmpeg-static-source" \
+            --annotation "index:org.opencontainers.image.description=Corresponding source for the paired ffmpeg-static binary image" \
+            --annotation "index:org.opencontainers.image.source=https://github.com/mrjoshuap-hq/ffmpeg-static" \
+            --annotation "index:org.opencontainers.image.licenses=GPL-3.0-or-later" \
+            --annotation "index:org.opencontainers.image.version=${{ matrix.tag }}-source" \
+            --annotation "index:org.opencontainers.image.revision=${GITHUB_SHA}" \
             --tag "${IMAGE_NAME}:${{ matrix.tag }}-source" \
             --push \
             "dist/${{ matrix.platform }}/source"
