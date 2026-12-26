@@ -1,0 +1,103 @@
+name: Mirror BtbN 8.1.4
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE_NAME: ghcr.io/mrjoshuap-hq/ffmpeg-static
+
+jobs:
+  mirror:
+    name: Mirror ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+            tag: ffmpeg-8.1.4-btbn.n8.1.4-24-ge1b5b997de-linux-amd64
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+            tag: ffmpeg-8.1.4-btbn.n8.1.4-24-ge1b5b997de-linux-arm64
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install runtime tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y jq xz-utils qemu-user-static
+
+      - name: Check immutable tags are absent
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          bash scripts/check_tag_absent.sh "${{ matrix.tag }}" "$IMAGE_NAME"
+          bash scripts/check_tag_absent.sh "${{ matrix.tag }}-source" "$IMAGE_NAME"
+
+      - name: Mirror binary payload
+        run: |
+          set -euo pipefail
+          bash scripts/mirror_btbn.sh "${{ matrix.platform }}" "dist/${{ matrix.platform }}/binary"
+
+      - name: Assemble corresponding source
+        run: |
+          set -euo pipefail
+          bash scripts/make_source_bundle.sh "${{ matrix.platform }}" "dist/${{ matrix.platform }}/source"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push binary image
+        id: push_binary
+        run: |
+          set -euo pipefail
+          docker buildx build \
+            --platform "${{ matrix.platform }}" \
+            --file Dockerfile.binary \
+            --build-arg "IMAGE_VERSION=${{ matrix.tag }}" \
+            --build-arg "IMAGE_REVISION=${GITHUB_SHA}" \
+            --build-arg "IMAGE_CREATED=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --tag "${IMAGE_NAME}:${{ matrix.tag }}" \
+            --push \
+            "dist/${{ matrix.platform }}/binary"
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push source image
+        id: push_source
+        run: |
+          set -euo pipefail
+          docker buildx build \
+            --platform "${{ matrix.platform }}" \
+            --file Dockerfile.source \
+            --build-arg "IMAGE_VERSION=${{ matrix.tag }}-source" \
+            --build-arg "IMAGE_REVISION=${GITHUB_SHA}" \
+            --build-arg "IMAGE_CREATED=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --tag "${IMAGE_NAME}:${{ matrix.tag }}-source" \
+            --push \
+            "dist/${{ matrix.platform }}/source"
+
+      - name: Report unpaired binary if source push failed
+        if: failure() && steps.push_binary.outputs.pushed == 'true' && steps.push_source.outcome != 'success'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "Source image push failed for ${IMAGE_NAME}:${{ matrix.tag }}-source" >&2
+          echo "Unpaired binary tag (nothing deleted): ${IMAGE_NAME}:${{ matrix.tag }}" >&2
+          bash scripts/check_pairs.sh "$IMAGE_NAME" || true
+          exit 1

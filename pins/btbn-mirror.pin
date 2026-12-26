@@ -1,0 +1,22 @@
+# Dated BtbN autobuild pin for the interim 8.1.4 GPL mirror.
+# Do not point this file at a floating release name.
+
+RELEASE_TAG=autobuild-2026-12-15-12-47
+BUILD_ID=n8.1.4-24-ge1b5b997de
+FFMPEG_VERSION=8.1.4
+FFMPEG_COMMIT=e1b5b997dee0661170964a965341a55672c39dcf
+BTBN_REPO=BtbN/FFmpeg-Builds
+BTBN_REPO_CANONICAL=FFmpeg-Builds/FFmpeg-Builds
+BTBN_COMMIT=0b392d468c422feddf541738819e53fcc5a857c4
+RELEASE_BASE_URL=https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-12-15-12-47
+IMAGE_NAME=ghcr.io/mrjoshuap-hq/ffmpeg-static
+
+# linux/amd64
+LINUX_AMD64_ASSET=ffmpeg-n8.1.4-24-ge1b5b997de-linux64-gpl-8.1.tar.xz
+LINUX_AMD64_SHA256=741f52d90de563cca958c24441489720710e0fb7fbcab6e385efec7e3bdaf883
+LINUX_AMD64_TAG=ffmpeg-8.1.4-btbn.n8.1.4-24-ge1b5b997de-linux-amd64
+
+# linux/arm64
+LINUX_ARM64_ASSET=ffmpeg-n8.1.4-24-ge1b5b997de-linuxarm64-gpl-8.1.tar.xz
+LINUX_ARM64_SHA256=c6eca94d5d85a61b7d208eb8b18032e3b5bde1f8886611041153d77c101c5d47
+LINUX_ARM64_TAG=ffmpeg-8.1.4-btbn.n8.1.4-24-ge1b5b997de-linux-arm64

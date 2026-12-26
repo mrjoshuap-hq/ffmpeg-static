@@ -1,0 +1,51 @@
+name: PR checks
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-validate:
+    name: Lint and validate pin
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install shellcheck
+        run: sudo apt-get update && sudo apt-get install -y shellcheck
+
+      - name: Install actionlint
+        run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/rhysd/actionlint/releases/download/v1.7.7/actionlint_1.7.7_linux_amd64.tar.gz \
+            | tar -xz -C /tmp actionlint
+          sudo install -m 0755 /tmp/actionlint /usr/local/bin/actionlint
+
+      - name: shellcheck
+        run: shellcheck -x scripts/*.sh
+
+      - name: actionlint
+        run: actionlint -color
+
+      - name: Validate BtbN pin
+        run: |
+          set -euo pipefail
+          bash scripts/validate_pin.sh
+          if grep -Eiq '(^|[^[:alnum:]])latest([^[:alnum:]]|$)' pins/btbn-mirror.pin; then
+            echo "pins/btbn-mirror.pin must not refer to latest" >&2
+            exit 1
+          fi
+
+      - name: Syntax-check scripts
+        run: |
+          set -euo pipefail
+          for script in scripts/*.sh; do
+            bash -n "$script"
+          done
+          bash scripts/mirror_btbn.sh --help >/dev/null
+          bash scripts/make_source_bundle.sh --help >/dev/null
+          bash scripts/check_tag_absent.sh --help >/dev/null
+          bash scripts/check_pairs.sh --help >/dev/null
