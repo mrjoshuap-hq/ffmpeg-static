@@ -71,3 +71,4 @@ jobs:
           bash scripts/compute_selfbuild_tags.sh --help >/dev/null
           bash scripts/stage_selfbuild_binary.sh --help >/dev/null
           bash scripts/make_release_tarballs.sh --help >/dev/null
+          bash scripts/create_release_draft.sh --help >/dev/null

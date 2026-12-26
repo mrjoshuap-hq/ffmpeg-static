@@ -270,6 +270,38 @@ jobs:
           bash scripts/check_pairs.sh "${{ steps.tags.outputs.IMAGE_NAME }}" || true
           exit 1
 
+  release-draft:
+    name: Draft GitHub Release
+    needs: [prepare, build-release]
+    if: needs.prepare.outputs.dev != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Download release tarball artifacts
+        uses: actions/download-artifact@v7
+        with:
+          pattern: "*-tarballs"
+          path: dist/tarballs
+          merge-multiple: true
+
+      - name: Create draft GitHub Release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/tarballs
+          find dist/tarballs -type f | LC_ALL=C sort
+          bash scripts/create_release_draft.sh \
+            --tarball-dir dist/tarballs \
+            --commit "${GITHUB_SHA}" \
+            --run-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+
   build-dev:
     name: Dev build ${{ matrix.platform }}
     needs: prepare
