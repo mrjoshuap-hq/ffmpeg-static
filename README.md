@@ -27,17 +27,18 @@ The current self-build pin is official FFmpeg 8.1.4. See [`pins/ffmpeg.pin`](pin
 
 The Linux self-build includes libx264, libx265, libvpx, libdav1d, SVT-AV1, Opus, Vorbis, LAME, libwebp, zimg, libass (FreeType, FriBidi, HarfBuzz), libvmaf, VA-API with runtime `libva` loading, NVENC/NVDEC via nv-codec-headers, and upstream rkmpp on `linux/arm64`. The `darwin/arm64` self-build uses the same portable static library set and enables VideoToolbox and AudioToolbox. It does not build libdrm, libva, nv-codec-headers, or rkmpp. The configure line never includes `--enable-nonfree` or `--enable-libfdk-aac`.
 
-Each Linux binary image is a `FROM scratch` payload containing `ffmpeg`, `ffprobe`, `SHA256SUMS`, `BUILDINFO.json`, `LICENSE`, and `NOTICE`. The matching tarball contains the same files under a single top-level directory named after the tag.
+Each Linux binary image is a `FROM scratch` payload containing `ffmpeg`, `ffprobe`, `qt-faststart`, `SHA256SUMS`, `BUILDINFO.json`, `LICENSE`, and `NOTICE`. The matching tarball contains the same files under a single top-level directory named after the tag.
 
 ### macOS `darwin/arm64`
 
-The macOS build runs natively on GitHub-hosted `macos-15` with `MACOSX_DEPLOYMENT_TARGET=13.0`, recorded in `BUILDINFO.json`. After `strip`, both `ffmpeg` and `ffprobe` are ad-hoc signed (`codesign --force --sign -`) before checksums and tarball packaging.
+The macOS build runs natively on GitHub-hosted `macos-15` with `MACOSX_DEPLOYMENT_TARGET=13.0`, recorded in `BUILDINFO.json`. After `strip`, `ffmpeg`, `ffprobe`, and `qt-faststart` are ad-hoc signed (`codesign --force --sign -`) before checksums and tarball packaging.
 
 These binaries are not Developer ID signed or notarized. If Gatekeeper quarantines a downloaded file, remove the quarantine attribute:
 
 ```bash
 xattr -d com.apple.quarantine ffmpeg
 xattr -d com.apple.quarantine ffprobe
+xattr -d com.apple.quarantine qt-faststart
 ```
 
 ### BtbN mirror tags

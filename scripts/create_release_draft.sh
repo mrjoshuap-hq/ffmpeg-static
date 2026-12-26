@@ -211,6 +211,7 @@ macOS `darwin/arm64` binaries are not Developer ID signed or notarized. If Gatek
 ```bash
 xattr -d com.apple.quarantine ffmpeg
 xattr -d com.apple.quarantine ffprobe
+xattr -d com.apple.quarantine qt-faststart
 ```
 
 EOF

@@ -10,7 +10,7 @@ usage() {
   cat <<'EOF'
 Usage: scripts/build_ffmpeg.sh <linux/amd64|linux/arm64|darwin/arm64> [output-dir]
 
-Builds static ffmpeg and ffprobe from pins/ffmpeg.pin and pins/libs.lock.
+Builds static ffmpeg, ffprobe, and qt-faststart from pins/ffmpeg.pin and pins/libs.lock.
 Never passes --enable-nonfree or --enable-libfdk-aac.
 darwin/arm64 is a native macOS build with VideoToolbox and AudioToolbox.
 EOF
@@ -758,6 +758,10 @@ build_ffmpeg() {
       "${extra_conf[@]}"
     make -j"$JOBS"
     make install
+    # qt-faststart is a standalone libc tool and is not installed by make install.
+    # Build only this target so the binary inherits configure's arch and
+    # deployment-target flags. Do not build alltools.
+    make -j"$JOBS" tools/qt-faststart
   )
 }
 
@@ -790,13 +794,18 @@ if [[ "$PLATFORM" == "linux/arm64" ]]; then
 fi
 build_ffmpeg
 
+FFMPEG_SRC="${SRCROOT}/ffmpeg/ffmpeg-${FFMPEG_VERSION}"
+[[ -x "${FFMPEG_SRC}/tools/qt-faststart" ]] \
+  || die "missing built tool: ${FFMPEG_SRC}/tools/qt-faststart"
+
 install -m 0755 "${PREFIX}/bin/ffmpeg" "${OUTDIR}/ffmpeg"
 install -m 0755 "${PREFIX}/bin/ffprobe" "${OUTDIR}/ffprobe"
+install -m 0755 "${FFMPEG_SRC}/tools/qt-faststart" "${OUTDIR}/qt-faststart"
 
 if [[ "$PLATFORM" == "darwin/arm64" ]]; then
-  strip "${OUTDIR}/ffmpeg" "${OUTDIR}/ffprobe"
-  codesign --force --sign - "${OUTDIR}/ffmpeg" "${OUTDIR}/ffprobe"
-  codesign --verify --verbose "${OUTDIR}/ffmpeg" "${OUTDIR}/ffprobe"
+  strip "${OUTDIR}/ffmpeg" "${OUTDIR}/ffprobe" "${OUTDIR}/qt-faststart"
+  codesign --force --sign - "${OUTDIR}/ffmpeg" "${OUTDIR}/ffprobe" "${OUTDIR}/qt-faststart"
+  codesign --verify --verbose "${OUTDIR}/ffmpeg" "${OUTDIR}/ffprobe" "${OUTDIR}/qt-faststart"
 fi
 
-printf 'Built %s/ffmpeg and %s/ffprobe\n' "$OUTDIR" "$OUTDIR"
+printf 'Built %s/ffmpeg, %s/ffprobe, and %s/qt-faststart\n' "$OUTDIR" "$OUTDIR" "$OUTDIR"
