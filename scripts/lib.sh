@@ -319,6 +319,34 @@ selfbuild_image_name() {
   fi
 }
 
+# Production GitHub Release / git tag for the current pin, e.g. ffmpeg-8.1.4-build3.
+selfbuild_release_tag() {
+  printf 'ffmpeg-%s-build%s\n' "$FFMPEG_VERSION" "$BUILD_NUMBER"
+}
+
+# Prints the immutable sha256 digest for an existing GHCR tag. Fails if missing.
+ghcr_manifest_digest() {
+  local image="$1"
+  local tag="$2"
+  local repo="${image#ghcr.io/}"
+  local token headers status digest
+  token="$(ghcr_registry_token "$image")"
+  headers="$(mktemp)"
+  status="$(curl -sS -D "$headers" -o /tmp/ffmpeg-static-ghcr-manifest.json -w '%{http_code}' \
+    -H "Authorization: Bearer ${token}" \
+    -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.docker.distribution.manifest.list.v2+json" \
+    "https://ghcr.io/v2/${repo}/manifests/${tag}")"
+  if [[ "$status" != "200" ]]; then
+    rm -f "$headers"
+    die "GHCR digest lookup failed for ${image}:${tag} (HTTP ${status})"
+  fi
+  digest="$(awk 'tolower($0) ~ /^docker-content-digest:/ { gsub("\r", "", $2); print $2; exit }' "$headers")"
+  rm -f "$headers"
+  [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] \
+    || die "missing or invalid GHCR digest for ${image}:${tag}"
+  printf '%s\n' "$digest"
+}
+
 ghcr_list_tags() {
   local image="$1"
   local repo="${image#ghcr.io/}"

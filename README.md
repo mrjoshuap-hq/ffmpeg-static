@@ -9,7 +9,7 @@ This repository self-builds one pinned official FFmpeg 8.1.4 GPLv3 binary set an
 - a binary-only image tagged `<tag>`
 - a paired corresponding-source image tagged `<tag>-source`
 
-Every self-build platform, including `darwin/arm64`, also produces deterministic `<tag>.tar.gz` and `<tag>-source.tar.gz` workflow artifacts. This repository does not publish a macOS OCI/GHCR container image.
+Every self-build platform, including `darwin/arm64`, also produces deterministic `<tag>.tar.gz` and `<tag>-source.tar.gz` workflow artifacts. Production runs then assemble a draft GitHub Release `ffmpeg-<version>-build<N>` with those six cross-OS tarballs, a release-level `SHA256SUMS` file, and the immutable Linux GHCR digests in the notes. Publishing that draft remains a manual maintainer action. This repository does not publish a macOS OCI/GHCR container image.
 
 Production Linux self-build images are published to `ghcr.io/mrjoshuap-hq/ffmpeg-static`. Dev rebuilds use the separate `ghcr.io/mrjoshuap-hq/ffmpeg-static-dev` package and must never be pinned by consumers.
 
@@ -58,7 +58,9 @@ Self-build publishing is defined in [`.github/workflows/build.yml`](.github/work
 
 Linux jobs keep the existing GHCR push path and also upload the deterministic tarballs as workflow artifacts. The `darwin/arm64` job builds, verifies, packages, and uploads tarball artifacts only.
 
-Non-dev publishing uses the GitHub environment named `release`. The repository owner configures that environment with a required reviewer and sets the GHCR packages to public visibility.
+After a successful production `build-release` matrix, the `release-draft` job downloads those tarballs, writes `SHA256SUMS`, records the four Linux GHCR `sha256:` digests, and creates or updates a draft GitHub Release. `dev: true` runs skip `release-draft` and create no release. The draft job runs outside the `release` environment.
+
+Non-dev publishing uses the GitHub environment named `release`. The repository owner configures that environment with a required reviewer and sets the GHCR packages to public visibility. Draft GitHub Releases are compatible with GitHub Immutable Releases: the workflow never publishes a release, and a published release is never modified.
 
 The BtbN mirror remains a manual `workflow_dispatch` on [`.github/workflows/mirror-btbn.yml`](.github/workflows/mirror-btbn.yml). Pull requests run lint and pin validation only.
 
