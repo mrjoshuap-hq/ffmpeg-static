@@ -1,0 +1,571 @@
+#!/usr/bin/env bash
+# Build a static GPLv3 FFmpeg 8.1.4 binary set from the pinned sources.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=scripts/lib.sh
+source "${ROOT}/scripts/lib.sh"
+
+usage() {
+  cat <<'EOF'
+Usage: scripts/build_ffmpeg.sh <linux/amd64|linux/arm64> [output-dir]
+
+Builds static ffmpeg and ffprobe from pins/ffmpeg.pin and pins/libs.lock.
+Never passes --enable-nonfree or --enable-libfdk-aac.
+EOF
+}
+
+if [[ "${1-}" == "-h" || "${1-}" == "--help" ]]; then
+  usage
+  exit 0
+fi
+
+[[ $# -ge 1 && $# -le 2 ]] || { usage >&2; exit 1; }
+
+PLATFORM="$1"
+OUTDIR="${2:-${ROOT}/dist/${PLATFORM//\//-}/binary}"
+
+need_cmd make
+need_cmd gcc
+need_cmd g++
+need_cmd tar
+need_cmd pkg-config
+need_cmd python3
+need_cmd install
+need_cmd nproc
+need_cmd nasm
+need_cmd cmake
+need_cmd meson
+need_cmd ninja
+need_cmd autoconf
+need_cmd automake
+need_cmd libtoolize
+
+load_ffmpeg_pin
+validate_libs_lock
+
+HOST_ARCH="$(uname -m)"
+case "$PLATFORM" in
+  linux/amd64)
+    [[ "$HOST_ARCH" == "x86_64" ]] || die "linux/amd64 builds must run on a native x86_64 runner"
+    TARGET_ARCH="x86_64"
+    ;;
+  linux/arm64)
+    [[ "$HOST_ARCH" == "aarch64" ]] || die "linux/arm64 builds must run on a native aarch64 runner"
+    TARGET_ARCH="aarch64"
+    ;;
+  *)
+    die "unsupported platform '$PLATFORM'"
+    ;;
+esac
+
+JOBS="${JOBS:-$(nproc)}"
+WORKDIR="${WORKDIR:-${ROOT}/work/${PLATFORM//\//-}}"
+SOURCES="${SOURCES:-${ROOT}/work/sources}"
+PREFIX="${PREFIX:-${WORKDIR}/prefix}"
+SRCROOT="${WORKDIR}/src"
+BUILDROOT="${WORKDIR}/build"
+
+if [[ ! -f "${SOURCES}/ffmpeg/${FFMPEG_TARBALL}" ]]; then
+  bash "${ROOT}/scripts/fetch_sources.sh" "$SOURCES"
+fi
+
+rm -rf "$WORKDIR"
+mkdir -p "$PREFIX" "$SRCROOT" "$BUILDROOT" "$OUTDIR"
+
+export PATH="${PREFIX}/bin:${PATH}"
+export PKG_CONFIG_PATH="${PREFIX}/lib/pkgconfig:${PREFIX}/lib/${TARGET_ARCH}-linux-gnu/pkgconfig:${PREFIX}/share/pkgconfig"
+export PKG_CONFIG_LIBDIR="$PKG_CONFIG_PATH"
+# Keep compiler/linker flags out of the global environment so CMake's
+# compiler probes can still find the host libstdc++.
+export CC="${CC:-gcc}"
+export CXX="${CXX:-g++}"
+export CFLAGS="-O2 -fPIC"
+export CXXFLAGS="-O2 -fPIC"
+
+lock_field() {
+  local want="$1"
+  local field="$2"
+  local line name version commit url sha filename license arch
+  while IFS= read -r line; do
+    IFS='|' read -r name version commit url sha filename license arch <<<"$line"
+    if [[ "$name" == "$want" ]]; then
+      case "$field" in
+        filename) printf '%s\n' "$filename" ;;
+        arch) printf '%s\n' "$arch" ;;
+        *) die "unknown lock field $field" ;;
+      esac
+      return 0
+    fi
+  done < <(libs_lock_records)
+  die "libs.lock is missing $want"
+}
+
+extract_archive() {
+  local archive="$1"
+  local dest="$2"
+  mkdir -p "$dest"
+  case "$archive" in
+    *.tar.xz) tar -xJf "$archive" -C "$dest" ;;
+    *.tar.gz) tar -xzf "$archive" -C "$dest" ;;
+    *.tar.bz2) tar -xjf "$archive" -C "$dest" ;;
+    *) die "unsupported archive type: $archive" ;;
+  esac
+}
+
+prepare_lib_src() {
+  local name="$1"
+  local filename archive extracted
+  filename="$(lock_field "$name" filename)"
+  archive="${SOURCES}/libs/${filename}"
+  [[ -f "$archive" ]] || die "missing verified source archive for $name: $archive"
+  rm -rf "${SRCROOT:?}/${name}"
+  mkdir -p "${SRCROOT}/${name}"
+  extract_archive "$archive" "${SRCROOT}/${name}"
+  extracted="$(find "${SRCROOT}/${name}" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+  [[ -n "$extracted" ]] || die "failed to extract $name"
+  printf '%s\n' "$extracted"
+}
+
+build_zlib() {
+  local src
+  src="$(prepare_lib_src zlib)"
+  (
+    cd "$src"
+    ./configure --prefix="$PREFIX" --static
+    make -j"$JOBS"
+    make install
+  )
+}
+
+build_x264() {
+  local src
+  src="$(prepare_lib_src x264)"
+  (
+    cd "$src"
+    ./configure --prefix="$PREFIX" --enable-static --disable-cli --disable-opencl --enable-pic
+    make -j"$JOBS"
+    make install
+  )
+}
+
+build_x265() {
+  local src build
+  src="$(prepare_lib_src x265)"
+  build="${BUILDROOT}/x265"
+  mkdir -p "$build"
+  cmake -S "${src}/source" -B "$build" \
+    -DCMAKE_C_COMPILER="$CC" \
+    -DCMAKE_CXX_COMPILER="$CXX" \
+    -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DENABLE_SHARED=OFF \
+    -DENABLE_CLI=OFF \
+    -DENABLE_PIC=ON
+  cmake --build "$build" -j"$JOBS"
+  cmake --install "$build"
+  if [[ -f "${PREFIX}/lib/libx265.a" ]]; then
+    sed -i 's/^Libs.private:.*/Libs.private: -lstdc++ -lm -ldl -lpthread/' "${PREFIX}/lib/pkgconfig/x265.pc" || true
+  fi
+}
+
+build_libvpx() {
+  local src
+  src="$(prepare_lib_src libvpx)"
+  (
+    cd "$src"
+    ./configure --prefix="$PREFIX" --disable-shared --enable-static --enable-pic \
+      --disable-examples --disable-tools --disable-docs --disable-unit-tests \
+      --enable-vp9-highbitdepth
+    make -j"$JOBS"
+    make install
+  )
+}
+
+build_dav1d() {
+  local src build
+  src="$(prepare_lib_src dav1d)"
+  build="${BUILDROOT}/dav1d"
+  meson setup "$build" "$src" \
+    --prefix="$PREFIX" \
+    --libdir=lib \
+    --default-library=static \
+    --buildtype=release \
+    -Denable_tools=false \
+    -Denable_tests=false
+  ninja -C "$build" -j"$JOBS"
+  ninja -C "$build" install
+}
+
+build_svtav1() {
+  local src build
+  src="$(prepare_lib_src svtav1)"
+  build="${BUILDROOT}/svtav1"
+  cmake -S "$src" -B "$build" \
+    -DCMAKE_C_COMPILER="$CC" \
+    -DCMAKE_CXX_COMPILER="$CXX" \
+    -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DBUILD_SHARED_LIBS=OFF \
+    -DBUILD_APPS=OFF \
+    -DBUILD_TESTING=OFF
+  cmake --build "$build" -j"$JOBS"
+  cmake --install "$build"
+}
+
+build_opus() {
+  local src
+  src="$(prepare_lib_src opus)"
+  (
+    cd "$src"
+    ./configure --prefix="$PREFIX" --disable-shared --enable-static --disable-doc --disable-extra-programs
+    make -j"$JOBS"
+    make install
+  )
+}
+
+build_libogg() {
+  local src
+  src="$(prepare_lib_src libogg)"
+  (
+    cd "$src"
+    ./configure --prefix="$PREFIX" --disable-shared --enable-static
+    make -j"$JOBS"
+    make install
+  )
+}
+
+build_libvorbis() {
+  local src
+  src="$(prepare_lib_src libvorbis)"
+  (
+    cd "$src"
+    ./configure --prefix="$PREFIX" --disable-shared --enable-static --disable-examples
+    make -j"$JOBS"
+    make install
+  )
+}
+
+build_lame() {
+  local src
+  src="$(prepare_lib_src lame)"
+  (
+    cd "$src"
+    ./configure --prefix="$PREFIX" --disable-shared --enable-static --disable-frontend
+    make -j"$JOBS"
+    make install
+  )
+}
+
+build_libwebp() {
+  local src
+  src="$(prepare_lib_src libwebp)"
+  (
+    cd "$src"
+    ./configure --prefix="$PREFIX" --disable-shared --enable-static \
+      --disable-jpeg --disable-png --disable-tiff --disable-gif --disable-sdl
+    make -j"$JOBS"
+    make install
+  )
+}
+
+build_freetype() {
+  local src
+  src="$(prepare_lib_src freetype)"
+  (
+    cd "$src"
+    ./configure --prefix="$PREFIX" --disable-shared --enable-static \
+      --without-png --without-bzip2 --without-harfbuzz --without-brotli
+    make -j"$JOBS"
+    make install
+  )
+}
+
+build_fribidi() {
+  local src build
+  src="$(prepare_lib_src fribidi)"
+  build="${BUILDROOT}/fribidi"
+  meson setup "$build" "$src" \
+    --prefix="$PREFIX" \
+    --libdir=lib \
+    --default-library=static \
+    --buildtype=release \
+    -Ddocs=false \
+    -Dbin=false \
+    -Dtests=false
+  ninja -C "$build" -j"$JOBS"
+  ninja -C "$build" install
+}
+
+build_harfbuzz() {
+  local src build
+  src="$(prepare_lib_src harfbuzz)"
+  build="${BUILDROOT}/harfbuzz"
+  meson setup "$build" "$src" \
+    --prefix="$PREFIX" \
+    --libdir=lib \
+    --default-library=static \
+    --buildtype=release \
+    -Dtests=disabled \
+    -Ddocs=disabled \
+    -Dutilities=disabled \
+    -Dglib=disabled \
+    -Dgobject=disabled \
+    -Dcairo=disabled \
+    -Dicu=disabled \
+    -Dfreetype=enabled
+  ninja -C "$build" -j"$JOBS"
+  ninja -C "$build" install
+}
+
+build_libass() {
+  local src
+  src="$(prepare_lib_src libass)"
+  (
+    cd "$src"
+    ./configure --prefix="$PREFIX" --disable-shared --enable-static --disable-fontconfig --disable-require-system-font-provider
+    make -j"$JOBS"
+    make install
+  )
+}
+
+build_zimg() {
+  local src
+  src="$(prepare_lib_src zimg)"
+  (
+    cd "$src"
+    ./autogen.sh
+    ./configure --prefix="$PREFIX" --disable-shared --enable-static
+    make -j"$JOBS"
+    make install
+  )
+}
+
+build_libvmaf() {
+  local src build
+  src="$(prepare_lib_src libvmaf)"
+  build="${BUILDROOT}/libvmaf"
+  meson setup "$build" "${src}/libvmaf" \
+    --prefix="$PREFIX" \
+    --libdir=lib \
+    --default-library=static \
+    --buildtype=release \
+    -Denable_tests=false \
+    -Denable_docs=false
+  ninja -C "$build" -j"$JOBS"
+  ninja -C "$build" install
+}
+
+build_libdrm() {
+  local src build
+  src="$(prepare_lib_src libdrm)"
+  build="${BUILDROOT}/libdrm"
+  meson setup "$build" "$src" \
+    --prefix="$PREFIX" \
+    --libdir=lib \
+    --default-library=static \
+    --buildtype=release \
+    -Dintel=disabled \
+    -Dradeon=disabled \
+    -Damdgpu=disabled \
+    -Dnouveau=disabled \
+    -Dvmwgfx=disabled \
+    -Domap=disabled \
+    -Dexynos=disabled \
+    -Dfreedreno=disabled \
+    -Dtegra=disabled \
+    -Dvc4=disabled \
+    -Detnaviv=disabled \
+    -Dcairo-tests=disabled \
+    -Dman-pages=disabled \
+    -Dvalgrind=disabled \
+    -Dtests=false
+  ninja -C "$build" -j"$JOBS"
+  ninja -C "$build" install
+}
+
+build_libva_runtime() {
+  local src build so drm_so
+  src="$(prepare_lib_src libva)"
+  build="${BUILDROOT}/libva"
+  meson setup "$build" "$src" \
+    --prefix="$PREFIX" \
+    --libdir=lib \
+    --default-library=shared \
+    --buildtype=release \
+    -Dwith_x11=no \
+    -Dwith_wayland=no \
+    -Dwith_glx=no \
+    -Dwith_win32=no
+  ninja -C "$build" -j"$JOBS"
+  ninja -C "$build" install
+
+  so="$(find "$PREFIX" -name 'libva.so.2*' -o -name 'libva.so' | head -n 1)"
+  drm_so="$(find "$PREFIX" -name 'libva-drm.so.2*' -o -name 'libva-drm.so' | head -n 1)"
+  [[ -n "$so" ]] || die "libva shared library was not installed"
+  [[ -n "$drm_so" ]] || die "libva-drm shared library was not installed"
+
+  python3 "${ROOT}/scripts/gen_implib.py" \
+    --shared-lib "$so" \
+    --soname "libva.so.2" \
+    --symbol-prefix va \
+    --output "${PREFIX}/lib/libva.a" \
+    --workdir "${BUILDROOT}/implib-libva"
+  python3 "${ROOT}/scripts/gen_implib.py" \
+    --shared-lib "$drm_so" \
+    --soname "libva-drm.so.2" \
+    --symbol-prefix va \
+    --output "${PREFIX}/lib/libva-drm.a" \
+    --workdir "${BUILDROOT}/implib-libva-drm"
+
+  # Force FFmpeg to link the runtime-loading stubs instead of the shared libs.
+  find "$PREFIX" -name 'libva.so*' -delete
+  find "$PREFIX" -name 'libva-drm.so*' -delete
+
+  cat > "${PREFIX}/lib/pkgconfig/libva.pc" <<EOF
+prefix=${PREFIX}
+exec_prefix=\${prefix}
+libdir=\${prefix}/lib
+includedir=\${prefix}/include
+
+Name: libva
+Description: Userspace Video Acceleration (VA) runtime-loading stub
+Version: 2.24.1
+Libs: -L\${libdir} -lva -ldl
+Cflags: -I\${includedir}
+EOF
+
+  cat > "${PREFIX}/lib/pkgconfig/libva-drm.pc" <<EOF
+prefix=${PREFIX}
+exec_prefix=\${prefix}
+libdir=\${prefix}/lib
+includedir=\${prefix}/include
+
+Name: libva-drm
+Description: VA-API DRM runtime-loading stub
+Requires: libva libdrm
+Version: 2.24.1
+Libs: -L\${libdir} -lva-drm -ldl
+Cflags: -I\${includedir}
+EOF
+}
+
+build_nv_codec_headers() {
+  local src
+  src="$(prepare_lib_src nv-codec-headers)"
+  (
+    cd "$src"
+    make PREFIX="$PREFIX" install
+  )
+}
+
+build_rkmpp() {
+  local src build
+  src="$(prepare_lib_src rkmpp)"
+  build="${BUILDROOT}/rkmpp"
+  cmake -S "$src" -B "$build" \
+    -DCMAKE_C_COMPILER="$CC" \
+    -DCMAKE_CXX_COMPILER="$CXX" \
+    -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DBUILD_SHARED_LIBS=OFF \
+    -DBUILD_TEST=OFF
+  cmake --build "$build" -j"$JOBS"
+  cmake --install "$build"
+}
+
+build_ffmpeg() {
+  local src extra_conf=()
+  mkdir -p "${SRCROOT}/ffmpeg"
+  extract_archive "${SOURCES}/ffmpeg/${FFMPEG_TARBALL}" "${SRCROOT}/ffmpeg"
+  src="${SRCROOT}/ffmpeg/ffmpeg-${FFMPEG_VERSION}"
+  [[ -d "$src" ]] || die "FFmpeg source tree missing after extract"
+
+  extra_conf+=(
+    --enable-gpl
+    --enable-version3
+    --enable-static
+    --disable-shared
+    --disable-debug
+    --disable-doc
+    --disable-ffplay
+    --disable-xlib
+    --enable-zlib
+    --enable-libx264
+    --enable-libx265
+    --enable-libvpx
+    --enable-libdav1d
+    --enable-libsvtav1
+    --enable-libopus
+    --enable-libvorbis
+    --enable-libmp3lame
+    --enable-libwebp
+    --enable-libzimg
+    --enable-libass
+    --enable-libfreetype
+    --enable-libfribidi
+    --enable-libharfbuzz
+    --enable-libvmaf
+    --enable-ffnvcodec
+    --enable-nvenc
+    --enable-nvdec
+    --enable-vaapi
+    --enable-libdrm
+  )
+
+  if [[ "$PLATFORM" == "linux/arm64" ]]; then
+    extra_conf+=(--enable-rkmpp)
+  fi
+
+  # Hard license guard: never pass nonfree or fdk-aac flags.
+  local flag
+  for flag in "${extra_conf[@]}"; do
+    [[ "$flag" != "--enable-nonfree" ]] || die "refusing --enable-nonfree"
+    [[ "$flag" != "--enable-libfdk-aac" ]] || die "refusing --enable-libfdk-aac"
+  done
+
+  (
+    cd "$src"
+    ./configure \
+      --prefix="$PREFIX" \
+      --pkg-config-flags="--static" \
+      --extra-cflags="-I${PREFIX}/include" \
+      --extra-ldflags="-L${PREFIX}/lib" \
+      --extra-libs="-lpthread -lm -ldl -lstdc++" \
+      "${extra_conf[@]}"
+    make -j"$JOBS"
+    make install
+  )
+}
+
+printf 'Building static FFmpeg %s for %s\n' "$FFMPEG_VERSION" "$PLATFORM"
+
+build_zlib
+build_x264
+build_x265
+build_libvpx
+build_dav1d
+build_svtav1
+build_opus
+build_libogg
+build_libvorbis
+build_lame
+build_libwebp
+build_freetype
+build_fribidi
+build_harfbuzz
+build_libass
+build_zimg
+build_libvmaf
+build_libdrm
+build_libva_runtime
+build_nv_codec_headers
+if [[ "$PLATFORM" == "linux/arm64" ]]; then
+  build_rkmpp
+fi
+build_ffmpeg
+
+install -m 0755 "${PREFIX}/bin/ffmpeg" "${OUTDIR}/ffmpeg"
+install -m 0755 "${PREFIX}/bin/ffprobe" "${OUTDIR}/ffprobe"
+
+printf 'Built %s/ffmpeg and %s/ffprobe\n' "$OUTDIR" "$OUTDIR"

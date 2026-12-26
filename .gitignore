@@ -2,4 +2,8 @@
 /work/
 *.tar.xz
 *.tar.xz.sha256
+*.tar.gz
+*.tar.bz2
 .cache/
+__pycache__/
+

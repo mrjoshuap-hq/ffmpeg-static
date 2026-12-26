@@ -1,0 +1,32 @@
+# Locked library sources for the FFmpeg 8.1.4 self-build.
+# Every archive is an exact version or commit, a canonical download URL, and a
+# SHA-256 checksum. Floating branches, unpinned cargo updates, and unpinned
+# nightly toolchains are not used.
+#
+# Format (pipe-separated):
+# name|version|commit|url|sha256|filename|license|arch
+#
+# arch is "all" or "linux/arm64".
+# commit is "-" when the archive is an official release tarball.
+
+zlib|1.3.1|-|https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz|9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23|zlib-1.3.1.tar.gz|Zlib|all
+x264|0.165.3223+0480cb05|0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee|https://code.videolan.org/videolan/x264/-/archive/0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee/x264-0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee.tar.bz2|f05c59f2e83d494c36307025dca2d3afc6b4d185f3a3453d06cc4fecd7094057|x264-0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee.tar.bz2|GPL-2.0-or-later|all
+x265|4.4|-|https://github.com/Multicorewareinc/x265/releases/download/4.4/x265_4.4.tar.gz|b33b181351b004994cc02a92b4d24f389c2d666caf5edb8a96a43422e0989aee|x265_4.4.tar.gz|GPL-2.0-or-later|all
+libvpx|1.17.0|-|https://storage.googleapis.com/downloads.webmproject.org/releases/webm/libvpx-1.17.0.tar.gz|7f98aae5c52c46e85b7b26feabcab9b1554605e771bd1df1d6e6a00ee22fa8ed|libvpx-1.17.0.tar.gz|BSD-3-Clause|all
+dav1d|1.5.5|-|https://download.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz|ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e|dav1d-1.5.5.tar.xz|BSD-2-Clause|all
+svtav1|4.3.1|462771f87694e959cc1d3f9addde23d7015662e3|https://github.com/AOMediaCodec/SVT-AV1/archive/refs/tags/v4.3.1.tar.gz|ad94f481cb74821af183f37f4533fc52324b76ffbd98ec7723e282bab0cf9fc4|SVT-AV1-v4.3.1.tar.gz|BSD-3-Clause-Clear|all
+opus|1.5.2|-|https://downloads.xiph.org/releases/opus/opus-1.5.2.tar.gz|65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1|opus-1.5.2.tar.gz|BSD-3-Clause|all
+libogg|1.3.5|-|https://downloads.xiph.org/releases/ogg/libogg-1.3.5.tar.gz|0eb4b4b9420a0f51db142ba3f9c64b333f826532dc0f48c6410ae51f4799b664|libogg-1.3.5.tar.gz|BSD-3-Clause|all
+libvorbis|1.3.7|-|https://downloads.xiph.org/releases/vorbis/libvorbis-1.3.7.tar.xz|b33cc4934322bcbf6efcbacf49e3ca01aadbea4114ec9589d1b1e9d20f72954b|libvorbis-1.3.7.tar.xz|BSD-3-Clause|all
+lame|3.100|-|https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz|ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e|lame-3.100.tar.gz|LGPL-2.0-or-later|all
+libwebp|1.6.0|-|https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0.tar.gz|e4ab7009bf0629fd11982d4c2aa83964cf244cffba7347ecd39019a9e38c4564|libwebp-1.6.0.tar.gz|BSD-3-Clause|all
+zimg|3.0.6|f819b14e8f39d1282400b0d9543e8ef73c1b2bbd|https://github.com/sekrit-twc/zimg/archive/refs/tags/release-3.0.6.tar.gz|be89390f13a5c9b2388ce0f44a5e89364a20c1c57ce46d382b1fcc3967057577|zimg-release-3.0.6.tar.gz|WTFPL|all
+libass|0.17.5|-|https://github.com/libass/libass/releases/download/0.17.5/libass-0.17.5.tar.xz|2dca25c0e0c837ddf00b52011b3f82cac1e4ddd3ad018227806b0c2288864acc|libass-0.17.5.tar.xz|ISC|all
+freetype|2.14.3|-|https://download.savannah.gnu.org/releases/freetype/freetype-2.14.3.tar.xz|36bc4f1cc413335368ee656c42afca65c5a3987e8768cc28cf11ba775e785a5f|freetype-2.14.3.tar.xz|FTL OR GPL-2.0-or-later|all
+fribidi|1.0.18|-|https://github.com/fribidi/fribidi/releases/download/v1.0.18/fribidi-1.0.18.tar.xz|1de5e8073d035388b71d0b2d452b1da1f8caeea8a7702997b401fe1b6250727f|fribidi-1.0.18.tar.xz|LGPL-2.1-or-later|all
+harfbuzz|11.5.1|-|https://github.com/harfbuzz/harfbuzz/releases/download/11.5.1/harfbuzz-11.5.1.tar.xz|972a60a8d274d49e70361da6920c3a73dfb0fb4387f6c6811906a47ba634d8a1|harfbuzz-11.5.1.tar.xz|MIT|all
+libvmaf|3.0.0|17a67b238ce0539bdeafdc95961abac64fa16ea8|https://github.com/Netflix/vmaf/archive/refs/tags/v3.0.0.tar.gz|7178c4833639e6b989ecae73131d02f70735fdb3fc2c7d84bc36c9c3461d93b1|vmaf-3.0.0.tar.gz|BSD-2-Clause-Patent|all
+libdrm|2.4.134|-|https://dri.freedesktop.org/libdrm/libdrm-2.4.134.tar.xz|ac5e74d157830eb8bee44c6a6bf3ad49774ef0dd2a72bdad74a8f20308b52a95|libdrm-2.4.134.tar.xz|MIT|all
+libva|2.24.1|-|https://github.com/intel/libva/releases/download/2.24.1/libva-2.24.1.tar.bz2|eec6050b52876f229bd35e9df17cd31a06785e18e6f7990c445b584628483d67|libva-2.24.1.tar.bz2|MIT|all
+nv-codec-headers|12.2.72.0|-|https://github.com/FFmpeg/nv-codec-headers/releases/download/n12.2.72.0/nv-codec-headers-12.2.72.0.tar.gz|c295a2ba8a06434d4bdc5c2208f8a825285210d71d91d572329b2c51fd0d4d03|nv-codec-headers-12.2.72.0.tar.gz|MIT|all
+rkmpp|1.1.0|c08762ebfadeb4e986d2fed993bc7a54862d3ebe|https://github.com/rockchip-linux/mpp/archive/refs/tags/1.1.0.tar.gz|7bb0040f364468ad9abbb71a04553ebc6a5814584e083c2fc9a553783e9656df|mpp-1.1.0.tar.gz|Apache-2.0 AND MIT|linux/arm64

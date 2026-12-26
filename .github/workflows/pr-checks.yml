@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   lint-and-validate:
-    name: Lint and validate pin
+    name: Lint and validate pins
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -28,7 +28,13 @@ jobs:
         run: shellcheck -x scripts/*.sh
 
       - name: actionlint
-        run: actionlint -color
+        run: |
+          set -euo pipefail
+          if command -v actionlint >/dev/null 2>&1; then
+            actionlint -color
+          else
+            echo "actionlint is not available; skipping workflow lint"
+          fi
 
       - name: Validate BtbN pin
         run: |
@@ -39,13 +45,28 @@ jobs:
             exit 1
           fi
 
+      - name: Validate self-build pins
+        run: |
+          set -euo pipefail
+          bash scripts/validate_selfbuild_pins.sh
+          if grep -Eiq '(^|[^[:alnum:]])latest([^[:alnum:]]|$)' pins/ffmpeg.pin pins/libs.lock; then
+            echo "self-build pins must not refer to latest" >&2
+            exit 1
+          fi
+
       - name: Syntax-check scripts
         run: |
           set -euo pipefail
           for script in scripts/*.sh; do
             bash -n "$script"
           done
+          python3 -m py_compile scripts/gen_implib.py
           bash scripts/mirror_btbn.sh --help >/dev/null
           bash scripts/make_source_bundle.sh --help >/dev/null
           bash scripts/check_tag_absent.sh --help >/dev/null
           bash scripts/check_pairs.sh --help >/dev/null
+          bash scripts/fetch_sources.sh --help >/dev/null
+          bash scripts/build_ffmpeg.sh --help >/dev/null
+          bash scripts/verify_ffmpeg.sh --help >/dev/null
+          bash scripts/compute_selfbuild_tags.sh --help >/dev/null
+          bash scripts/stage_selfbuild_binary.sh --help >/dev/null
