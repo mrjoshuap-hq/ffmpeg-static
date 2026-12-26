@@ -100,17 +100,47 @@ jobs:
             runner: ubuntu-latest
           - platform: linux/arm64
             runner: ubuntu-24.04-arm
+          - platform: darwin/arm64
+            runner: macos-15
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
       - name: Install build tools
+        if: runner.os == 'Linux'
         run: |
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y \
             build-essential g++ nasm yasm cmake meson ninja-build pkg-config \
             autoconf automake libtool libtool-bin python3 curl git gnupg jq xz-utils bzip2
+
+      - name: Install build tools
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          brew install nasm cmake meson ninja pkg-config autoconf automake libtool bash coreutils gnu-sed findutils gnupg
+          {
+            echo "/opt/homebrew/bin"
+            echo "/opt/homebrew/opt/bash/bin"
+            echo "/opt/homebrew/opt/coreutils/libexec/gnubin"
+            echo "/opt/homebrew/opt/gnu-sed/libexec/gnubin"
+            echo "/opt/homebrew/opt/findutils/libexec/gnubin"
+          } >> "$GITHUB_PATH"
+          echo "MACOSX_DEPLOYMENT_TARGET=13.0" >> "$GITHUB_ENV"
+
+      - name: Confirm Homebrew bash and GNU tools
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          bash --version
+          bash -c '[[ "${BASH_VERSINFO[0]}" -ge 5 ]]'
+          sha256sum --version
+          nproc
+          sed --version | grep -q GNU
+          find . --version | grep -q GNU
+          gpg --version
+          bash -c 'declare -A x=([k]=v); mapfile -t y < <(printf "a\n"); [[ "${x[k]}" == v && "${y[0]}" == a ]]'
 
       - name: Compute immutable tags
         id: tags
@@ -119,6 +149,7 @@ jobs:
           bash scripts/compute_selfbuild_tags.sh "${{ matrix.platform }}" "false" >> "$GITHUB_OUTPUT"
 
       - name: Check immutable tags are absent
+        if: runner.os == 'Linux'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -155,10 +186,30 @@ jobs:
             "false" \
             "${{ needs.prepare.outputs.run_id }}"
 
+      - name: Package deterministic release tarballs
+        run: |
+          set -euo pipefail
+          bash scripts/make_release_tarballs.sh \
+            "${{ steps.tags.outputs.BINARY_TAG }}" \
+            "dist/${{ matrix.platform }}/binary" \
+            "dist/${{ matrix.platform }}/source" \
+            "dist/tarballs"
+
+      - name: Upload release tarballs
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.tags.outputs.BINARY_TAG }}-tarballs
+          path: |
+            dist/tarballs/${{ steps.tags.outputs.BINARY_TAG }}.tar.gz
+            dist/tarballs/${{ steps.tags.outputs.SOURCE_TAG }}.tar.gz
+          if-no-files-found: error
+
       - name: Set up Docker Buildx
+        if: runner.os == 'Linux'
         uses: docker/setup-buildx-action@v4
 
       - name: Log in to GHCR
+        if: runner.os == 'Linux'
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -166,6 +217,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push binary image
+        if: runner.os == 'Linux'
         id: push_binary
         run: |
           set -euo pipefail
@@ -187,6 +239,7 @@ jobs:
           echo "pushed=true" >> "$GITHUB_OUTPUT"
 
       - name: Build and push source image
+        if: runner.os == 'Linux'
         id: push_source
         run: |
           set -euo pipefail
@@ -207,7 +260,7 @@ jobs:
             "dist/${{ matrix.platform }}/source"
 
       - name: Report unpaired binary if source push failed
-        if: failure() && steps.push_binary.outputs.pushed == 'true' && steps.push_source.outcome != 'success'
+        if: failure() && runner.os == 'Linux' && steps.push_binary.outputs.pushed == 'true' && steps.push_source.outcome != 'success'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -230,17 +283,47 @@ jobs:
             runner: ubuntu-latest
           - platform: linux/arm64
             runner: ubuntu-24.04-arm
+          - platform: darwin/arm64
+            runner: macos-15
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
       - name: Install build tools
+        if: runner.os == 'Linux'
         run: |
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y \
             build-essential g++ nasm yasm cmake meson ninja-build pkg-config \
             autoconf automake libtool libtool-bin python3 curl git gnupg jq xz-utils bzip2
+
+      - name: Install build tools
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          brew install nasm cmake meson ninja pkg-config autoconf automake libtool bash coreutils gnu-sed findutils gnupg
+          {
+            echo "/opt/homebrew/bin"
+            echo "/opt/homebrew/opt/bash/bin"
+            echo "/opt/homebrew/opt/coreutils/libexec/gnubin"
+            echo "/opt/homebrew/opt/gnu-sed/libexec/gnubin"
+            echo "/opt/homebrew/opt/findutils/libexec/gnubin"
+          } >> "$GITHUB_PATH"
+          echo "MACOSX_DEPLOYMENT_TARGET=13.0" >> "$GITHUB_ENV"
+
+      - name: Confirm Homebrew bash and GNU tools
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          bash --version
+          bash -c '[[ "${BASH_VERSINFO[0]}" -ge 5 ]]'
+          sha256sum --version
+          nproc
+          sed --version | grep -q GNU
+          find . --version | grep -q GNU
+          gpg --version
+          bash -c 'declare -A x=([k]=v); mapfile -t y < <(printf "a\n"); [[ "${x[k]}" == v && "${y[0]}" == a ]]'
 
       - name: Compute immutable tags
         id: tags
@@ -249,6 +332,7 @@ jobs:
           bash scripts/compute_selfbuild_tags.sh "${{ matrix.platform }}" "true" "${{ needs.prepare.outputs.run_id }}" >> "$GITHUB_OUTPUT"
 
       - name: Check immutable tags are absent
+        if: runner.os == 'Linux'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -285,10 +369,30 @@ jobs:
             "true" \
             "${{ needs.prepare.outputs.run_id }}"
 
+      - name: Package deterministic release tarballs
+        run: |
+          set -euo pipefail
+          bash scripts/make_release_tarballs.sh \
+            "${{ steps.tags.outputs.BINARY_TAG }}" \
+            "dist/${{ matrix.platform }}/binary" \
+            "dist/${{ matrix.platform }}/source" \
+            "dist/tarballs"
+
+      - name: Upload release tarballs
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.tags.outputs.BINARY_TAG }}-tarballs
+          path: |
+            dist/tarballs/${{ steps.tags.outputs.BINARY_TAG }}.tar.gz
+            dist/tarballs/${{ steps.tags.outputs.SOURCE_TAG }}.tar.gz
+          if-no-files-found: error
+
       - name: Set up Docker Buildx
+        if: runner.os == 'Linux'
         uses: docker/setup-buildx-action@v4
 
       - name: Log in to GHCR
+        if: runner.os == 'Linux'
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -296,6 +400,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push binary image
+        if: runner.os == 'Linux'
         id: push_binary
         run: |
           set -euo pipefail
@@ -317,6 +422,7 @@ jobs:
           echo "pushed=true" >> "$GITHUB_OUTPUT"
 
       - name: Build and push source image
+        if: runner.os == 'Linux'
         id: push_source
         run: |
           set -euo pipefail
@@ -337,7 +443,7 @@ jobs:
             "dist/${{ matrix.platform }}/source"
 
       - name: Report unpaired binary if source push failed
-        if: failure() && steps.push_binary.outputs.pushed == 'true' && steps.push_source.outcome != 'success'
+        if: failure() && runner.os == 'Linux' && steps.push_binary.outputs.pushed == 'true' && steps.push_source.outcome != 'success'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

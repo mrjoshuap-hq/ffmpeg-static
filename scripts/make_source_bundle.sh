@@ -10,7 +10,7 @@ usage() {
   cat <<'EOF'
 Usage:
   scripts/make_source_bundle.sh <linux/amd64|linux/arm64> [output-dir]
-  scripts/make_source_bundle.sh --self-build <linux/amd64|linux/arm64> [output-dir] [reason] [dev] [run_id]
+  scripts/make_source_bundle.sh --self-build <linux/amd64|linux/arm64|darwin/arm64> [output-dir] [reason] [dev] [run_id]
 
 Default mode attempts the pinned BtbN corresponding-source bundle and
 fails closed if complete source cannot be assembled.
@@ -60,6 +60,7 @@ make_selfbuild_source_bundle() {
 
   load_ffmpeg_pin
   validate_libs_lock
+  validate_selfbuild_platform "$platform"
 
   [[ -n "$reason" ]] || selfbuild_fail_closed "$outdir" "reason is required for BUILDINFO.json"
   tag="$(selfbuild_platform_tag "$platform" "$dev" "$run_id")"
@@ -95,7 +96,7 @@ make_selfbuild_source_bundle() {
 
   while IFS= read -r line; do
     IFS='|' read -r name version commit url sha filename license arch <<<"$line"
-    if [[ "$arch" != "all" && "$arch" != "$platform" ]]; then
+    if ! selfbuild_lib_built_for_platform "$name" "$arch" "$platform"; then
       continue
     fi
     dest="${sources}/libs/${filename}"
@@ -131,6 +132,7 @@ make_selfbuild_source_bundle() {
 
   export platform reason dev run_id tag image
   export FFMPEG_VERSION BUILD_NUMBER FFMPEG_URL FFMPEG_SHA256 FFMPEG_GPG_FINGERPRINT
+  export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-}"
   python3 - "$outdir/BUILDINFO.json" "${ROOT}/pins/libs.lock" <<'PY'
 import json, os, sys
 out, lock_path = sys.argv[1], sys.argv[2]
@@ -141,7 +143,11 @@ with open(lock_path, encoding="utf-8") as fh:
         if not line or line.startswith("#"):
             continue
         name, version, commit, url, sha, filename, license_, arch = line.split("|")
-        if arch not in ("all", os.environ["platform"]):
+        platform = os.environ["platform"]
+        if platform == "darwin/arm64":
+            if name in {"libdrm", "libva", "nv-codec-headers", "rkmpp"} or arch != "all":
+                continue
+        elif arch not in ("all", platform):
             continue
         libs.append({
             "name": name,
@@ -169,6 +175,9 @@ info = {
     "paired_binary_tag": os.environ["tag"],
     "libraries": libs,
 }
+if os.environ["platform"] == "darwin/arm64":
+    info["macosx_deployment_target"] = os.environ.get("MACOSX_DEPLOYMENT_TARGET") or "13.0"
+    info["distribution"] = "github-release-tarball"
 with open(out, "w", encoding="utf-8") as fh:
     json.dump(info, fh, indent=2, sort_keys=True)
     fh.write("\n")

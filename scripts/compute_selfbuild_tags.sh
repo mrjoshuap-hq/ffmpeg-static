@@ -8,7 +8,7 @@ source "${ROOT}/scripts/lib.sh"
 
 usage() {
   cat <<'EOF'
-Usage: scripts/compute_selfbuild_tags.sh <linux/amd64|linux/arm64> <dev:true|false> [run_id]
+Usage: scripts/compute_selfbuild_tags.sh <linux/amd64|linux/arm64|darwin/arm64> <dev:true|false> [run_id]
 
 Prints:
   IMAGE_NAME=...
@@ -30,6 +30,7 @@ PLATFORM="$1"
 DEV="$2"
 RUN_ID="${3:-}"
 
+validate_selfbuild_platform "$PLATFORM"
 [[ "$DEV" == "true" || "$DEV" == "false" ]] || die "dev must be true or false"
 
 IMAGE="$(selfbuild_image_name "$DEV")"
