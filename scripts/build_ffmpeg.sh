@@ -40,6 +40,8 @@ need_cmd ninja
 need_cmd autoconf
 need_cmd automake
 need_cmd libtoolize
+need_cmd nm
+need_cmd objcopy
 
 load_ffmpeg_pin
 validate_libs_lock
@@ -460,7 +462,7 @@ build_nv_codec_headers() {
 }
 
 build_rkmpp() {
-  local src build static_lib pc
+  local src build static_lib pc incdir keep_list defined_list after_list missing_list symdir
   src="$(prepare_lib_src rkmpp)"
   build="${BUILDROOT}/rkmpp"
   cmake -S "$src" -B "$build" \
@@ -498,6 +500,83 @@ build_rkmpp() {
     else
       printf 'Libs.private: -lpthread\n' >> "$pc"
     fi
+  fi
+
+  # The static archive is one merged object, librockchip_mpp.a(_merged.o), and
+  # it exports internal codec tables as global symbols. Several of those, such
+  # as vp9_kf_y_mode_prob and vp9_default_coef_probs, are also defined by
+  # libvpx.a, so a static link of both libraries fails with multiple
+  # definitions. Localize every defined global symbol that is not declared in
+  # the installed public headers under include/rockchip. FFmpeg only calls the
+  # public mpp_* API, and those declarations stay global.
+  incdir="$(find "$PREFIX" -type d -path '*/include/rockchip' -print -quit)"
+  [[ -n "$incdir" ]] || die "rkmpp public headers were not installed"
+  symdir="${BUILDROOT}/rkmpp-symbols"
+  mkdir -p "$symdir"
+  keep_list="${symdir}/keep-global.txt"
+  defined_list="${symdir}/defined-before.txt"
+  after_list="${symdir}/defined-after.txt"
+  missing_list="${symdir}/missing-public.txt"
+
+  nm -g --defined-only "$static_lib" \
+    | awk 'NF >= 3 && $2 ~ /^[A-Z]$/ { print $3 }' \
+    | sort -u > "$defined_list"
+  [[ -s "$defined_list" ]] || die "no global defined symbols found in $static_lib"
+
+  python3 - "$incdir" "$defined_list" "$keep_list" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+incdir = Path(sys.argv[1])
+defined = {
+    line.strip()
+    for line in Path(sys.argv[2]).read_text().splitlines()
+    if line.strip()
+}
+declared = set()
+for header in sorted(incdir.glob("*.h")):
+    text = header.read_text(errors="replace")
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    text = re.sub(r"//.*", "", text)
+    text = "\n".join(
+        line for line in text.splitlines() if not line.lstrip().startswith("#")
+    )
+    for match in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(", text):
+        declared.add(match.group(1))
+    for match in re.finditer(
+        r"\bextern\b[^;]*?\b([A-Za-z_][A-Za-z0-9_]*)\s*(?:\[[^\]]*\])?\s*;",
+        text,
+    ):
+        declared.add(match.group(1))
+
+keep = sorted(defined & declared)
+if not keep:
+    raise SystemExit("no public rkmpp API symbols matched the installed headers")
+Path(sys.argv[3]).write_text("\n".join(keep) + "\n")
+print(
+    f"rkmpp symbols: {len(defined)} global defined, "
+    f"{len(keep)} public API kept global, "
+    f"{len(defined) - len(keep)} localized"
+)
+PY
+
+  [[ -s "$keep_list" ]] || die "rkmpp public symbol keep list is empty"
+  # objcopy accepts --keep-global-symbols on the archive itself.
+  objcopy --keep-global-symbols="$keep_list" "$static_lib"
+
+  nm -g --defined-only "$static_lib" \
+    | awk 'NF >= 3 && $2 ~ /^[A-Z]$/ { print $3 }' \
+    | sort -u > "$after_list"
+  comm -23 "$keep_list" "$after_list" > "$missing_list"
+  if [[ -s "$missing_list" ]]; then
+    die "rkmpp public API symbols lost global binding: $(tr '\n' ' ' < "$missing_list")"
+  fi
+  if grep -q '^vp9_' "$after_list"; then
+    die "rkmpp still exports global vp9_* symbols after localization"
+  fi
+  if comm -13 "$keep_list" "$after_list" | grep -q .; then
+    die "rkmpp still exports non-public global symbols after localization"
   fi
 }
 
