@@ -1,0 +1,186 @@
+ffmpeg-static NOTICE
+====================
+
+This notice covers the mirrored BtbN FFmpeg GPL binaries that this
+repository is set up to publish as GHCR images.
+
+License of the mirrored binaries
+--------------------------------
+
+The mirrored FFmpeg programs are free software: you can redistribute
+them and/or modify them under the terms of the GNU General Public
+License as published by the Free Software Foundation, either version 3
+of the License, or (at your option) any later version
+(SPDX: GPL-3.0-or-later).
+
+`ffmpeg -L` for the pinned linux/amd64 binary reports GPL version 3 or
+later. The configure line includes `--enable-gpl` and `--enable-version3`,
+and does not include `--enable-nonfree` or `--enable-libfdk-aac`.
+
+This repository's own scripts and configuration are licensed under the
+GNU General Public License version 3. See LICENSE.
+
+Pinned upstream build
+---------------------
+
+- FFmpeg identity: n8.1.4-24-ge1b5b997de
+- FFmpeg commit: e1b5b997dee0661170964a965341a55672c39dcf
+- FFmpeg license of this configuration: GPL-3.0-or-later
+- BtbN dated release: autobuild-2026-12-15-12-47
+- BtbN FFmpeg-Builds commit that produced that release:
+  0b392d468c422feddf541738819e53fcc5a857c4
+- BtbN project: https://github.com/BtbN/FFmpeg-Builds
+  (currently redirects to https://github.com/FFmpeg-Builds/FFmpeg-Builds)
+
+Dated tarball URLs and SHA-256 checksums
+---------------------------------------
+
+linux/amd64:
+  https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-12-15-12-47/ffmpeg-n8.1.4-24-ge1b5b997de-linux64-gpl-8.1.tar.xz
+  SHA-256: 741f52d90de563cca958c24441489720710e0fb7fbcab6e385efec7e3bdaf883
+
+linux/arm64:
+  https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-12-15-12-47/ffmpeg-n8.1.4-24-ge1b5b997de-linuxarm64-gpl-8.1.tar.xz
+  SHA-256: c6eca94d5d85a61b7d208eb8b18032e3b5bde1f8886611041153d77c101c5d47
+
+These URLs redirect to the same assets on FFmpeg-Builds/FFmpeg-Builds.
+The floating BtbN "latest" release is not used.
+
+Bundled libraries and licenses
+------------------------------
+
+The pinned GPL binaries statically link FFmpeg and the libraries enabled
+in the recorded configure line. Host glibc and the other libraries shown
+by `ldd` (libm, libdl, librt, libpthread, libmvec, libc, libgcc_s,
+libresolv) remain dynamically linked from the host.
+
+The following list is taken from `ffmpeg -buildconf` of the pinned
+linux/amd64 GPL binary, plus the BtbN scripts.d inputs used for that
+GPL variant. Licenses are the upstream licenses of those projects.
+
+The linux/arm64 GPL binary of the same pin disables libdavs2, libxavs2,
+and libvpl. All other enabled libraries match the amd64 configure line
+apart from architecture-specific compiler flags.
+
+| Component | Role in this build | License |
+| --- | --- | --- |
+| FFmpeg n8.1.4-24-ge1b5b997de | ffmpeg, ffprobe, ffplay | GPL-3.0-or-later |
+| libx264 | --enable-libx264 | GPL-2.0-or-later |
+| libx265 | --enable-libx265 | GPL-2.0-or-later |
+| libxvid | --enable-libxvid | GPL-2.0-or-later |
+| libvidstab | --enable-libvidstab | GPL-2.0-or-later |
+| libdavs2 | --enable-libdavs2 | GPL-2.0-or-later |
+| libxavs2 | --enable-libxavs2 | GPL-2.0-or-later |
+| frei0r | --enable-frei0r | GPL-2.0-or-later |
+| librubberband | --enable-librubberband | GPL-2.0-or-later |
+| libdvdread | --enable-libdvdread | GPL-2.0-or-later |
+| libdvdnav | --enable-libdvdnav | GPL-2.0-or-later |
+| libdvdcss | DVD dependency of dvdread/dvdnav | GPL-2.0-or-later |
+| AviSynth+ | --enable-avisynth | GPL-2.0-or-later |
+| libiconv | --enable-iconv | LGPL-2.1-or-later |
+| zlib | --enable-zlib | Zlib |
+| libxml2 | --enable-libxml2 | MIT |
+| soxr | --enable-libsoxr | LGPL-2.1-or-later |
+| OpenSSL | --enable-openssl | Apache-2.0 |
+| libvmaf | --enable-libvmaf | BSD-2-Clause-Patent |
+| libxcb / X11 libs | --enable-libxcb --enable-xlib | MIT |
+| fontconfig | --enable-fontconfig | HPND |
+| HarfBuzz | --enable-libharfbuzz | MIT |
+| FreeType | --enable-libfreetype | FTL OR GPL-2.0-or-later |
+| FriBidi | --enable-libfribidi | LGPL-2.1-or-later |
+| Little CMS | --enable-lcms2 | MIT |
+| Vulkan headers / loader | --enable-vulkan | Apache-2.0 |
+| shaderc | --enable-libshaderc | Apache-2.0 |
+| dav1d | --enable-libdav1d | BSD-2-Clause |
+| libvorbis / libogg | --enable-libvorbis | BSD-3-Clause |
+| rav1e | --enable-librav1e | BSD-2-Clause |
+| librsvg and GLib stack | --enable-librsvg | LGPL-2.1-or-later |
+| PulseAudio | --enable-libpulse | LGPL-2.1-or-later |
+| GMP | --enable-gmp | LGPL-3.0-or-later OR GPL-2.0-or-later |
+| xz / liblzma | --enable-lzma | 0BSD |
+| LCEVCdec | --enable-liblcevc-dec | BSD-3-Clause-Clear |
+| OpenCL headers | --enable-opencl | Apache-2.0 |
+| AMF headers | --enable-amf | MIT |
+| libaom | --enable-libaom | BSD-2-Clause |
+| Chromaprint | --enable-chromaprint | LGPL-2.1-or-later |
+| nv-codec-headers | --enable-ffnvcodec | MIT |
+| Game Music Emu | --enable-libgme | LGPL-2.1-or-later |
+| Kvazaar | --enable-libkvazaar | BSD-3-Clause |
+| libaribb24 | --enable-libaribb24 | LGPL-3.0-or-later |
+| libaribcaption | --enable-libaribcaption | MIT |
+| libass | --enable-libass | ISC |
+| libbluray | --enable-libbluray | LGPL-2.1-or-later |
+| libjxl | --enable-libjxl | BSD-3-Clause |
+| LAME / libmp3lame | --enable-libmp3lame | LGPL-2.0-or-later |
+| Opus | --enable-libopus | BSD-3-Clause |
+| libplacebo | --enable-libplacebo | LGPL-2.1-or-later |
+| librist | --enable-librist | BSD-2-Clause |
+| libssh | --enable-libssh | LGPL-2.1-or-later |
+| libtheora | --enable-libtheora | BSD-3-Clause |
+| libvpx | --enable-libvpx | BSD-3-Clause |
+| libwebp | --enable-libwebp | BSD-3-Clause |
+| libzmq | --enable-libzmq | MPL-2.0 |
+| LV2 / lilv stack | --enable-lv2 | ISC |
+| oneVPL | --enable-libvpl | MIT |
+| OpenAL Soft | --enable-openal | LGPL-2.0-or-later |
+| OpenAPV | --enable-liboapv | BSD-3-Clause |
+| opencore-amr | --enable-libopencore-amrnb/wb | Apache-2.0 |
+| OpenH264 | --enable-libopenh264 | BSD-2-Clause |
+| OpenJPEG | --enable-libopenjpeg | BSD-2-Clause |
+| OpenMPT / libopenmpt | --enable-libopenmpt | BSD-3-Clause |
+| SDL2 | --enable-sdl2 | Zlib |
+| Snappy | --enable-libsnappy | BSD-3-Clause |
+| libsrt | --enable-libsrt | MPL-2.0 |
+| SVT-AV1 | --enable-libsvtav1 | BSD-3-Clause-Clear |
+| TwoLAME | --enable-libtwolame | LGPL-2.1-or-later |
+| uavs3d | --enable-libuavs3d | BSD-3-Clause |
+| libdrm / libva | --enable-libdrm --enable-vaapi | MIT |
+| VapourSynth | --enable-vapoursynth | LGPL-2.1-or-later |
+| vvenc | --enable-libvvenc | BSD-3-Clause-Clear |
+| zimg | --enable-libzimg | WTFPL |
+| libudfread | Blu-ray dependency | LGPL-2.1-or-later |
+
+fdk-aac is not enabled in this GPL build (`--disable-libfdk-aac`).
+
+Corresponding-source offer
+--------------------------
+
+For each published binary image tag `<tag>` on
+`ghcr.io/mrjoshuap-hq/ffmpeg-static`, the complete corresponding source
+is offered as the paired image `<tag>-source` on the same GHCR package.
+
+Intended tags for the current pin:
+
+- linux/amd64 binary:
+  ghcr.io/mrjoshuap-hq/ffmpeg-static:ffmpeg-8.1.4-btbn.n8.1.4-24-ge1b5b997de-linux-amd64
+- linux/amd64 corresponding source:
+  ghcr.io/mrjoshuap-hq/ffmpeg-static:ffmpeg-8.1.4-btbn.n8.1.4-24-ge1b5b997de-linux-amd64-source
+- linux/arm64 binary:
+  ghcr.io/mrjoshuap-hq/ffmpeg-static:ffmpeg-8.1.4-btbn.n8.1.4-24-ge1b5b997de-linux-arm64
+- linux/arm64 corresponding source:
+  ghcr.io/mrjoshuap-hq/ffmpeg-static:ffmpeg-8.1.4-btbn.n8.1.4-24-ge1b5b997de-linux-arm64-source
+
+The corresponding-source bundle is required to contain:
+
+- BtbN FFmpeg-Builds scripts at commit
+  0b392d468c422feddf541738819e53fcc5a857c4
+- FFmpeg source for n8.1.4-24-ge1b5b997de
+- every bundled library source at the versions BtbN used
+- license texts
+- BUILDINFO.json, SHA256SUMS, LICENSE, and this NOTICE
+
+BtbN release autobuild-2026-12-15-12-47 publishes binary archives and
+checksums.sha256 only. It does not publish a corresponding-source
+archive. Complete corresponding source for every library linked into
+these binaries cannot currently be assembled deterministically from the
+release assets and FFmpeg-Builds metadata. scripts/make_source_bundle.sh
+therefore fails closed and does not emit an incomplete source image.
+
+Until a complete corresponding-source bundle can be assembled, this
+repository does not publish the binary images either. Binary and source
+images are one retention unit; see docs/retention.md.
+
+Written offer: anyone who receives a binary image published from this
+repository may obtain the paired corresponding-source image
+`<tag>-source` from ghcr.io/mrjoshuap-hq/ffmpeg-static, or request the
+corresponding-source bundle from the publisher of that binary image.

@@ -1,0 +1,5 @@
+/dist/
+/work/
+*.tar.xz
+*.tar.xz.sha256
+.cache/
