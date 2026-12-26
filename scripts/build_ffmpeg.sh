@@ -8,10 +8,11 @@ source "${ROOT}/scripts/lib.sh"
 
 usage() {
   cat <<'EOF'
-Usage: scripts/build_ffmpeg.sh <linux/amd64|linux/arm64> [output-dir]
+Usage: scripts/build_ffmpeg.sh <linux/amd64|linux/arm64|darwin/arm64> [output-dir]
 
 Builds static ffmpeg and ffprobe from pins/ffmpeg.pin and pins/libs.lock.
 Never passes --enable-nonfree or --enable-libfdk-aac.
+darwin/arm64 is a native macOS build with VideoToolbox and AudioToolbox.
 EOF
 }
 
@@ -39,27 +40,41 @@ need_cmd meson
 need_cmd ninja
 need_cmd autoconf
 need_cmd automake
-need_cmd libtoolize
-need_cmd nm
-need_cmd objcopy
+need_libtoolize
 
 load_ffmpeg_pin
 validate_libs_lock
+validate_selfbuild_platform "$PLATFORM"
 
+HOST_OS="$(uname -s)"
 HOST_ARCH="$(uname -m)"
 case "$PLATFORM" in
   linux/amd64)
+    [[ "$HOST_OS" == "Linux" ]] || die "linux/amd64 builds must run on Linux"
     [[ "$HOST_ARCH" == "x86_64" ]] || die "linux/amd64 builds must run on a native x86_64 runner"
     TARGET_ARCH="x86_64"
     ;;
   linux/arm64)
+    [[ "$HOST_OS" == "Linux" ]] || die "linux/arm64 builds must run on Linux"
     [[ "$HOST_ARCH" == "aarch64" ]] || die "linux/arm64 builds must run on a native aarch64 runner"
     TARGET_ARCH="aarch64"
+    ;;
+  darwin/arm64)
+    [[ "$HOST_OS" == "Darwin" ]] || die "darwin/arm64 builds must run on Darwin"
+    [[ "$HOST_ARCH" == "arm64" ]] || die "darwin/arm64 builds must run on a native arm64 runner"
+    TARGET_ARCH="arm64"
+    need_cmd strip
+    need_cmd codesign
     ;;
   *)
     die "unsupported platform '$PLATFORM'"
     ;;
 esac
+
+if [[ "$PLATFORM" == linux/* ]]; then
+  need_cmd nm
+  need_cmd objcopy
+fi
 
 JOBS="${JOBS:-$(nproc)}"
 WORKDIR="${WORKDIR:-${ROOT}/work/${PLATFORM//\//-}}"
@@ -76,14 +91,34 @@ rm -rf "$WORKDIR"
 mkdir -p "$PREFIX" "$SRCROOT" "$BUILDROOT" "$OUTDIR"
 
 export PATH="${PREFIX}/bin:${PATH}"
-export PKG_CONFIG_PATH="${PREFIX}/lib/pkgconfig:${PREFIX}/lib/${TARGET_ARCH}-linux-gnu/pkgconfig:${PREFIX}/share/pkgconfig"
+if [[ "$PLATFORM" == "darwin/arm64" ]]; then
+  export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-13.0}"
+  export CMAKE_OSX_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET"
+  export CMAKE_OSX_ARCHITECTURES="arm64"
+  export PKG_CONFIG_PATH="${PREFIX}/lib/pkgconfig:${PREFIX}/share/pkgconfig"
+else
+  export PKG_CONFIG_PATH="${PREFIX}/lib/pkgconfig:${PREFIX}/lib/${TARGET_ARCH}-linux-gnu/pkgconfig:${PREFIX}/share/pkgconfig"
+fi
 export PKG_CONFIG_LIBDIR="$PKG_CONFIG_PATH"
 # Keep compiler/linker flags out of the global environment so CMake's
-# compiler probes can still find the host libstdc++.
+# compiler probes can still find the host C++ runtime.
 export CC="${CC:-gcc}"
 export CXX="${CXX:-g++}"
 export CFLAGS="-O2 -fPIC"
 export CXXFLAGS="-O2 -fPIC"
+if [[ "$PLATFORM" == "darwin/arm64" ]]; then
+  export CFLAGS="${CFLAGS} -mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET}"
+  export CXXFLAGS="${CXXFLAGS} -mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET}"
+fi
+
+cmake_platform_args=()
+if [[ "$PLATFORM" == "darwin/arm64" ]]; then
+  cmake_platform_args+=(
+    -DCMAKE_OSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET}"
+    -DCMAKE_OSX_ARCHITECTURES=arm64
+    -DCMAKE_IGNORE_PREFIX_PATH="/opt/homebrew;/usr/local"
+  )
+fi
 
 lock_field() {
   local want="$1"
@@ -129,12 +164,40 @@ prepare_lib_src() {
   printf '%s\n' "$extracted"
 }
 
+# libvorbis 1.3.7 writes -force_cpusubtype_ALL into CFLAGS for *-*-darwin*
+# inside configure/configure.ac. Current Apple ld rejects that flag.
+strip_darwin_force_cpusubtype() {
+  local file
+  [[ "$PLATFORM" == "darwin/arm64" ]] || return 0
+  for file in "$@"; do
+    [[ -f "$file" ]] || continue
+    if grep -q -- '-force_cpusubtype_ALL' "$file"; then
+      sed -i 's/ -force_cpusubtype_ALL//g' "$file"
+    fi
+  done
+}
+
+prepare_darwin_autotools() {
+  [[ "$PLATFORM" == "darwin/arm64" ]] || return 0
+  strip_darwin_force_cpusubtype configure configure.ac
+}
+
+fix_darwin_generated_flags() {
+  local file
+  [[ "$PLATFORM" == "darwin/arm64" ]] || return 0
+  while IFS= read -r file; do
+    strip_darwin_force_cpusubtype "$file"
+  done < <(find . \( -name Makefile -o -name libtool \) -type f)
+}
+
 build_zlib() {
   local src
   src="$(prepare_lib_src zlib)"
   (
     cd "$src"
+    prepare_darwin_autotools
     ./configure --prefix="$PREFIX" --static
+    fix_darwin_generated_flags
     make -j"$JOBS"
     make install
   )
@@ -145,7 +208,9 @@ build_x264() {
   src="$(prepare_lib_src x264)"
   (
     cd "$src"
+    prepare_darwin_autotools
     ./configure --prefix="$PREFIX" --enable-static --disable-cli --disable-opencl --enable-pic
+    fix_darwin_generated_flags
     make -j"$JOBS"
     make install
   )
@@ -163,11 +228,16 @@ build_x265() {
     -DCMAKE_BUILD_TYPE=Release \
     -DENABLE_SHARED=OFF \
     -DENABLE_CLI=OFF \
-    -DENABLE_PIC=ON
+    -DENABLE_PIC=ON \
+    "${cmake_platform_args[@]}"
   cmake --build "$build" -j"$JOBS"
   cmake --install "$build"
   if [[ -f "${PREFIX}/lib/libx265.a" ]]; then
-    sed -i 's/^Libs.private:.*/Libs.private: -lstdc++ -lm -ldl -lpthread/' "${PREFIX}/lib/pkgconfig/x265.pc" || true
+    if [[ "$PLATFORM" == "darwin/arm64" ]]; then
+      sed -i 's/^Libs.private:.*/Libs.private: -lc++ -lm/' "${PREFIX}/lib/pkgconfig/x265.pc" || true
+    else
+      sed -i 's/^Libs.private:.*/Libs.private: -lstdc++ -lm -ldl -lpthread/' "${PREFIX}/lib/pkgconfig/x265.pc" || true
+    fi
   fi
 }
 
@@ -176,9 +246,11 @@ build_libvpx() {
   src="$(prepare_lib_src libvpx)"
   (
     cd "$src"
+    prepare_darwin_autotools
     ./configure --prefix="$PREFIX" --disable-shared --enable-static --enable-pic \
       --disable-examples --disable-tools --disable-docs --disable-unit-tests \
       --enable-vp9-highbitdepth
+    fix_darwin_generated_flags
     make -j"$JOBS"
     make install
   )
@@ -210,7 +282,8 @@ build_svtav1() {
     -DCMAKE_BUILD_TYPE=Release \
     -DBUILD_SHARED_LIBS=OFF \
     -DBUILD_APPS=OFF \
-    -DBUILD_TESTING=OFF
+    -DBUILD_TESTING=OFF \
+    "${cmake_platform_args[@]}"
   cmake --build "$build" -j"$JOBS"
   cmake --install "$build"
 }
@@ -220,7 +293,9 @@ build_opus() {
   src="$(prepare_lib_src opus)"
   (
     cd "$src"
+    prepare_darwin_autotools
     ./configure --prefix="$PREFIX" --disable-shared --enable-static --disable-doc --disable-extra-programs
+    fix_darwin_generated_flags
     make -j"$JOBS"
     make install
   )
@@ -231,7 +306,9 @@ build_libogg() {
   src="$(prepare_lib_src libogg)"
   (
     cd "$src"
+    prepare_darwin_autotools
     ./configure --prefix="$PREFIX" --disable-shared --enable-static
+    fix_darwin_generated_flags
     make -j"$JOBS"
     make install
   )
@@ -242,7 +319,9 @@ build_libvorbis() {
   src="$(prepare_lib_src libvorbis)"
   (
     cd "$src"
+    prepare_darwin_autotools
     ./configure --prefix="$PREFIX" --disable-shared --enable-static --disable-examples
+    fix_darwin_generated_flags
     make -j"$JOBS"
     make install
   )
@@ -253,7 +332,9 @@ build_lame() {
   src="$(prepare_lib_src lame)"
   (
     cd "$src"
+    prepare_darwin_autotools
     ./configure --prefix="$PREFIX" --disable-shared --enable-static --disable-frontend
+    fix_darwin_generated_flags
     make -j"$JOBS"
     make install
   )
@@ -264,8 +345,10 @@ build_libwebp() {
   src="$(prepare_lib_src libwebp)"
   (
     cd "$src"
+    prepare_darwin_autotools
     ./configure --prefix="$PREFIX" --disable-shared --enable-static \
       --disable-jpeg --disable-png --disable-tiff --disable-gif --disable-sdl
+    fix_darwin_generated_flags
     make -j"$JOBS"
     make install
   )
@@ -276,8 +359,10 @@ build_freetype() {
   src="$(prepare_lib_src freetype)"
   (
     cd "$src"
+    prepare_darwin_autotools
     ./configure --prefix="$PREFIX" --disable-shared --enable-static \
       --without-png --without-bzip2 --without-harfbuzz --without-brotli
+    fix_darwin_generated_flags
     make -j"$JOBS"
     make install
   )
@@ -325,7 +410,9 @@ build_libass() {
   src="$(prepare_lib_src libass)"
   (
     cd "$src"
+    prepare_darwin_autotools
     ./configure --prefix="$PREFIX" --disable-shared --enable-static --disable-fontconfig --disable-require-system-font-provider
+    fix_darwin_generated_flags
     make -j"$JOBS"
     make install
   )
@@ -337,7 +424,9 @@ build_zimg() {
   (
     cd "$src"
     ./autogen.sh
+    prepare_darwin_autotools
     ./configure --prefix="$PREFIX" --disable-shared --enable-static
+    fix_darwin_generated_flags
     make -j"$JOBS"
     make install
   )
@@ -619,12 +708,22 @@ build_ffmpeg() {
     --enable-libfribidi
     --enable-libharfbuzz
     --enable-libvmaf
-    --enable-ffnvcodec
-    --enable-nvenc
-    --enable-nvdec
-    --enable-vaapi
-    --enable-libdrm
   )
+
+  if [[ "$PLATFORM" == "darwin/arm64" ]]; then
+    extra_conf+=(
+      --enable-videotoolbox
+      --enable-audiotoolbox
+    )
+  else
+    extra_conf+=(
+      --enable-ffnvcodec
+      --enable-nvenc
+      --enable-nvdec
+      --enable-vaapi
+      --enable-libdrm
+    )
+  fi
 
   if [[ "$PLATFORM" == "linux/arm64" ]]; then
     extra_conf+=(--enable-rkmpp)
@@ -637,14 +736,25 @@ build_ffmpeg() {
     [[ "$flag" != "--enable-libfdk-aac" ]] || die "refusing --enable-libfdk-aac"
   done
 
+  local extra_libs extra_cflags extra_ldflags
+  extra_cflags="-I${PREFIX}/include"
+  extra_ldflags="-L${PREFIX}/lib"
+  if [[ "$PLATFORM" == "darwin/arm64" ]]; then
+    extra_cflags="${extra_cflags} -mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET}"
+    extra_ldflags="${extra_ldflags} -mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET}"
+    extra_libs="-lm -lc++"
+  else
+    extra_libs="-lpthread -lm -ldl -lstdc++"
+  fi
+
   (
     cd "$src"
     ./configure \
       --prefix="$PREFIX" \
       --pkg-config-flags="--static" \
-      --extra-cflags="-I${PREFIX}/include" \
-      --extra-ldflags="-L${PREFIX}/lib" \
-      --extra-libs="-lpthread -lm -ldl -lstdc++" \
+      --extra-cflags="$extra_cflags" \
+      --extra-ldflags="$extra_ldflags" \
+      --extra-libs="$extra_libs" \
       "${extra_conf[@]}"
     make -j"$JOBS"
     make install
@@ -670,9 +780,11 @@ build_harfbuzz
 build_libass
 build_zimg
 build_libvmaf
-build_libdrm
-build_libva_runtime
-build_nv_codec_headers
+if [[ "$PLATFORM" == linux/* ]]; then
+  build_libdrm
+  build_libva_runtime
+  build_nv_codec_headers
+fi
 if [[ "$PLATFORM" == "linux/arm64" ]]; then
   build_rkmpp
 fi
@@ -680,5 +792,11 @@ build_ffmpeg
 
 install -m 0755 "${PREFIX}/bin/ffmpeg" "${OUTDIR}/ffmpeg"
 install -m 0755 "${PREFIX}/bin/ffprobe" "${OUTDIR}/ffprobe"
+
+if [[ "$PLATFORM" == "darwin/arm64" ]]; then
+  strip "${OUTDIR}/ffmpeg" "${OUTDIR}/ffprobe"
+  codesign --force --sign - "${OUTDIR}/ffmpeg" "${OUTDIR}/ffprobe"
+  codesign --verify --verbose "${OUTDIR}/ffmpeg" "${OUTDIR}/ffprobe"
+fi
 
 printf 'Built %s/ffmpeg and %s/ffprobe\n' "$OUTDIR" "$OUTDIR"

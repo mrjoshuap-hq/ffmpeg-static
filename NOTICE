@@ -2,7 +2,7 @@ ffmpeg-static NOTICE
 ====================
 
 This notice covers the FFmpeg GPL binaries that this repository is set
-up to publish as GHCR images.
+up to publish as GHCR images and as darwin/arm64 release tarballs.
 
 License of the published binaries
 ---------------------------------
@@ -58,12 +58,16 @@ Self-build libraries
 | libva 2.24.1 | --enable-vaapi, runtime libva loading | MIT |
 | nv-codec-headers 12.2.72.0 | --enable-ffnvcodec --enable-nvenc --enable-nvdec | MIT |
 | rkmpp 1.1.0 | --enable-rkmpp on linux/arm64 | Apache-2.0 AND MIT |
+| VideoToolbox / AudioToolbox | --enable-videotoolbox --enable-audiotoolbox on darwin/arm64 | Apple system frameworks |
 
-VA-API support is compiled in. The self-build links static stubs that
-runtime-load the host `libva.so.2` and `libva-drm.so.2` when VA-API is
-used, including on amd64 Intel Arc systems. NVENC/NVDEC likewise load
-the host NVIDIA driver at runtime. rkmpp is included only in the
-linux/arm64 build.
+VA-API support is compiled in on Linux. The Linux self-build links
+static stubs that runtime-load the host `libva.so.2` and
+`libva-drm.so.2` when VA-API is used, including on amd64 Intel Arc
+systems. NVENC/NVDEC likewise load the host NVIDIA driver at runtime.
+rkmpp is included only in the linux/arm64 build. The darwin/arm64
+build uses VideoToolbox and AudioToolbox and does not build libdrm,
+libva, nv-codec-headers, or rkmpp. macOS binaries are ad-hoc signed
+and are not Developer ID signed or notarized.
 
 Host glibc and the other essential system libraries remain dynamically
 linked from the host.
@@ -89,9 +93,12 @@ linux/arm64:
 Corresponding-source offer
 --------------------------
 
-For each published binary image tag `<tag>` on
+For each published Linux binary image tag `<tag>` on
 `ghcr.io/mrjoshuap-hq/ffmpeg-static`, the complete corresponding source
 is offered as the paired image `<tag>-source` on the same GHCR package.
+For each darwin/arm64 binary tarball `<tag>.tar.gz`, the complete
+corresponding source is offered as the paired `<tag>-source.tar.gz`
+archive.
 
 Intended self-build tags for the current pin:
 
@@ -103,6 +110,10 @@ Intended self-build tags for the current pin:
   ghcr.io/mrjoshuap-hq/ffmpeg-static:ffmpeg-8.1.4-build1-linux-arm64
 - linux/arm64 corresponding source:
   ghcr.io/mrjoshuap-hq/ffmpeg-static:ffmpeg-8.1.4-build1-linux-arm64-source
+- darwin/arm64 binary tarball:
+  ffmpeg-8.1.4-build<N>-darwin-arm64.tar.gz
+- darwin/arm64 corresponding-source tarball:
+  ffmpeg-8.1.4-build<N>-darwin-arm64-source.tar.gz
 
 The self-build corresponding-source bundle contains:
 

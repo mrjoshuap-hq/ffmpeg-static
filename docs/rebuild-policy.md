@@ -17,8 +17,9 @@ A maintainer can force a rebuild with `workflow_dispatch` on `build.yml`.
 
 - `reason` is required and is written to `BUILDINFO.json`.
 - `ffmpeg_ref` defaults to the version in `pins/ffmpeg.pin`. A dispatch cannot build an unpinned FFmpeg version; change the pin first.
-- `dev: false` (the default) publishes production tags `ffmpeg-<version>-build<N>-linux-<arch>` and the paired `-source` tags. Non-dev publishing uses the GitHub environment named `release`.
+- `dev: false` (the default) publishes production Linux tags `ffmpeg-<version>-build<N>-linux-<arch>` and the paired `-source` tags. Non-dev publishing uses the GitHub environment named `release`.
 - `dev: true` publishes `ffmpeg-<version>-dev.<run_id>-linux-<arch>` and the paired `-source` tags to the separate `ghcr.io/mrjoshuap-hq/ffmpeg-static-dev` package. Consumers must never pin dev tags.
+- Every platform job, including native `darwin/arm64` on `macos-15`, also packages deterministic `<tag>.tar.gz` and `<tag>-source.tar.gz` workflow artifacts. macOS builds are tarball-only and are not pushed to GHCR.
 
 ## Release environment
 

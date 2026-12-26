@@ -18,6 +18,47 @@ need_cmd() {
   command -v "$1" >/dev/null 2>&1 || die "required command not found: $1"
 }
 
+# Homebrew installs GNU libtool as glibtoolize on macOS.
+need_libtoolize() {
+  if command -v libtoolize >/dev/null 2>&1; then
+    return 0
+  fi
+  if command -v glibtoolize >/dev/null 2>&1; then
+    return 0
+  fi
+  die "required command not found: libtoolize"
+}
+
+validate_selfbuild_platform() {
+  case "$1" in
+    linux/amd64|linux/arm64|darwin/arm64) ;;
+    *) die "unsupported platform '$1' (expected linux/amd64, linux/arm64, or darwin/arm64)" ;;
+  esac
+}
+
+selfbuild_lib_built_for_platform() {
+  local name="$1"
+  local arch="$2"
+  local platform="$3"
+  case "$platform" in
+    darwin/arm64)
+      case "$name" in
+        libdrm|libva|nv-codec-headers|rkmpp) return 1 ;;
+      esac
+      [[ "$arch" == "all" ]]
+      ;;
+    linux/amd64)
+      [[ "$arch" == "all" ]]
+      ;;
+    linux/arm64)
+      [[ "$arch" == "all" || "$arch" == "linux/arm64" ]]
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
 pin_file() {
   printf '%s\n' "${PIN_FILE:-$(repo_root)/pins/btbn-mirror.pin}"
 }
@@ -213,7 +254,7 @@ libs_lock_records() {
   while IFS= read -r line || [[ -n "$line" ]]; do
     [[ "$line" =~ ^[[:space:]]*$ ]] && continue
     [[ "$line" =~ ^[[:space:]]*# ]] && continue
-    printf '%s\n' "$line"
+    printf '%s\n' "$line" 2>/dev/null || return 0
   done < "$file"
 }
 
@@ -254,17 +295,18 @@ selfbuild_platform_tag() {
   local platform="$1"
   local dev="${2:-false}"
   local run_id="${3:-}"
-  local arch
+  local os arch
   case "$platform" in
-    linux/amd64|amd64) arch="amd64" ;;
-    linux/arm64|arm64) arch="arm64" ;;
+    linux/amd64|amd64) os="linux"; arch="amd64" ;;
+    linux/arm64|arm64) os="linux"; arch="arm64" ;;
+    darwin/arm64) os="darwin"; arch="arm64" ;;
     *) die "unsupported platform '$platform'" ;;
   esac
   if [[ "$dev" == "true" ]]; then
     [[ -n "$run_id" ]] || die "dev tags require a run id"
-    printf 'ffmpeg-%s-dev.%s-linux-%s\n' "$FFMPEG_VERSION" "$run_id" "$arch"
+    printf 'ffmpeg-%s-dev.%s-%s-%s\n' "$FFMPEG_VERSION" "$run_id" "$os" "$arch"
   else
-    printf 'ffmpeg-%s-build%s-linux-%s\n' "$FFMPEG_VERSION" "$BUILD_NUMBER" "$arch"
+    printf 'ffmpeg-%s-build%s-%s-%s\n' "$FFMPEG_VERSION" "$BUILD_NUMBER" "$os" "$arch"
   fi
 }
 
