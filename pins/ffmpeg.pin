@@ -9,6 +9,6 @@ FFMPEG_SIG_URL=https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz.asc
 FFMPEG_SIG_FILE=ffmpeg-8.1.4.tar.xz.asc
 FFMPEG_GPG_FINGERPRINT=FCF986EA15E6E293A5644F10B4322F04D67658D8
 FFMPEG_GPG_KEY_FILE=pins/ffmpeg-release-key.asc
-BUILD_NUMBER=4
+BUILD_NUMBER=5
 IMAGE_NAME=ghcr.io/mrjoshuap-hq/ffmpeg-static
 IMAGE_NAME_DEV=ghcr.io/mrjoshuap-hq/ffmpeg-static-dev
