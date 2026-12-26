@@ -164,16 +164,30 @@ prepare_lib_src() {
   printf '%s\n' "$extracted"
 }
 
-# Older bundled libtool scripts still pass -force_cpusubtype_ALL, which
-# current Apple ld rejects when linking helper programs such as
-# libvorbis test_sharedbook.
-fix_darwin_libtool() {
+# libvorbis 1.3.7 writes -force_cpusubtype_ALL into CFLAGS for *-*-darwin*
+# inside configure/configure.ac. Current Apple ld rejects that flag.
+strip_darwin_force_cpusubtype() {
+  local file
+  [[ "$PLATFORM" == "darwin/arm64" ]] || return 0
+  for file in "$@"; do
+    [[ -f "$file" ]] || continue
+    if grep -q -- '-force_cpusubtype_ALL' "$file"; then
+      sed -i 's/ -force_cpusubtype_ALL//g' "$file"
+    fi
+  done
+}
+
+prepare_darwin_autotools() {
+  [[ "$PLATFORM" == "darwin/arm64" ]] || return 0
+  strip_darwin_force_cpusubtype configure configure.ac
+}
+
+fix_darwin_generated_flags() {
   local file
   [[ "$PLATFORM" == "darwin/arm64" ]] || return 0
   while IFS= read -r file; do
-    [[ -f "$file" ]] || continue
-    sed -i 's/ -force_cpusubtype_ALL//g' "$file"
-  done < <(find . -name libtool -type f)
+    strip_darwin_force_cpusubtype "$file"
+  done < <(find . \( -name Makefile -o -name libtool \) -type f)
 }
 
 build_zlib() {
@@ -181,8 +195,9 @@ build_zlib() {
   src="$(prepare_lib_src zlib)"
   (
     cd "$src"
+    prepare_darwin_autotools
     ./configure --prefix="$PREFIX" --static
-    fix_darwin_libtool
+    fix_darwin_generated_flags
     make -j"$JOBS"
     make install
   )
@@ -193,8 +208,9 @@ build_x264() {
   src="$(prepare_lib_src x264)"
   (
     cd "$src"
+    prepare_darwin_autotools
     ./configure --prefix="$PREFIX" --enable-static --disable-cli --disable-opencl --enable-pic
-    fix_darwin_libtool
+    fix_darwin_generated_flags
     make -j"$JOBS"
     make install
   )
@@ -230,10 +246,11 @@ build_libvpx() {
   src="$(prepare_lib_src libvpx)"
   (
     cd "$src"
+    prepare_darwin_autotools
     ./configure --prefix="$PREFIX" --disable-shared --enable-static --enable-pic \
       --disable-examples --disable-tools --disable-docs --disable-unit-tests \
       --enable-vp9-highbitdepth
-    fix_darwin_libtool
+    fix_darwin_generated_flags
     make -j"$JOBS"
     make install
   )
@@ -276,8 +293,9 @@ build_opus() {
   src="$(prepare_lib_src opus)"
   (
     cd "$src"
+    prepare_darwin_autotools
     ./configure --prefix="$PREFIX" --disable-shared --enable-static --disable-doc --disable-extra-programs
-    fix_darwin_libtool
+    fix_darwin_generated_flags
     make -j"$JOBS"
     make install
   )
@@ -288,8 +306,9 @@ build_libogg() {
   src="$(prepare_lib_src libogg)"
   (
     cd "$src"
+    prepare_darwin_autotools
     ./configure --prefix="$PREFIX" --disable-shared --enable-static
-    fix_darwin_libtool
+    fix_darwin_generated_flags
     make -j"$JOBS"
     make install
   )
@@ -300,8 +319,9 @@ build_libvorbis() {
   src="$(prepare_lib_src libvorbis)"
   (
     cd "$src"
+    prepare_darwin_autotools
     ./configure --prefix="$PREFIX" --disable-shared --enable-static --disable-examples
-    fix_darwin_libtool
+    fix_darwin_generated_flags
     make -j"$JOBS"
     make install
   )
@@ -312,8 +332,9 @@ build_lame() {
   src="$(prepare_lib_src lame)"
   (
     cd "$src"
+    prepare_darwin_autotools
     ./configure --prefix="$PREFIX" --disable-shared --enable-static --disable-frontend
-    fix_darwin_libtool
+    fix_darwin_generated_flags
     make -j"$JOBS"
     make install
   )
@@ -324,9 +345,10 @@ build_libwebp() {
   src="$(prepare_lib_src libwebp)"
   (
     cd "$src"
+    prepare_darwin_autotools
     ./configure --prefix="$PREFIX" --disable-shared --enable-static \
       --disable-jpeg --disable-png --disable-tiff --disable-gif --disable-sdl
-    fix_darwin_libtool
+    fix_darwin_generated_flags
     make -j"$JOBS"
     make install
   )
@@ -337,9 +359,10 @@ build_freetype() {
   src="$(prepare_lib_src freetype)"
   (
     cd "$src"
+    prepare_darwin_autotools
     ./configure --prefix="$PREFIX" --disable-shared --enable-static \
       --without-png --without-bzip2 --without-harfbuzz --without-brotli
-    fix_darwin_libtool
+    fix_darwin_generated_flags
     make -j"$JOBS"
     make install
   )
@@ -387,8 +410,9 @@ build_libass() {
   src="$(prepare_lib_src libass)"
   (
     cd "$src"
+    prepare_darwin_autotools
     ./configure --prefix="$PREFIX" --disable-shared --enable-static --disable-fontconfig --disable-require-system-font-provider
-    fix_darwin_libtool
+    fix_darwin_generated_flags
     make -j"$JOBS"
     make install
   )
@@ -400,8 +424,9 @@ build_zimg() {
   (
     cd "$src"
     ./autogen.sh
+    prepare_darwin_autotools
     ./configure --prefix="$PREFIX" --disable-shared --enable-static
-    fix_darwin_libtool
+    fix_darwin_generated_flags
     make -j"$JOBS"
     make install
   )
